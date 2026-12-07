@@ -10,12 +10,13 @@ Two families of models live here:
 
 from __future__ import annotations
 
+import math
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Literal
 from uuid import uuid4
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 # ---------------------------------------------------------------------------
 # Enums / literals
@@ -68,6 +69,7 @@ FIELD_SPECS: dict[str, tuple[type, str]] = {
 }
 FIELD_KEYS: tuple[str, ...] = tuple(FIELD_SPECS)
 COST_FIELDS: tuple[str, ...] = ("personnel_costs_eur", "contractor_costs_eur", "depreciation_eur")
+PERCENT_FIELDS: tuple[str, ...] = ("project_time_share_pct",)
 
 
 class CompanyProfile(BaseModel):
@@ -96,6 +98,39 @@ class CompanyProfile(BaseModel):
 
     def estimated_fields(self) -> list[str]:
         return [k for k in FIELD_KEYS if not self.field(k).missing and self.field(k).source == Source.estimated]
+
+    @model_validator(mode="after")
+    def _validate_values(self) -> CompanyProfile:
+        """Server-side boundary: every value must match its field's type and range."""
+        errors: list[str] = []
+        for key in FIELD_KEYS:
+            f = self.field(key)
+            if f.missing:
+                continue
+            typ, label = FIELD_SPECS[key]
+            v = f.value
+            if typ is bool:
+                if not isinstance(v, bool):
+                    errors.append(f"{label} must be true or false")
+            elif typ is str:
+                if not isinstance(v, str):
+                    errors.append(f"{label} must be text")
+            elif isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+                errors.append(f"{label} must be a number")
+            elif v < 0:
+                errors.append(f"{label} must not be negative")
+            elif key in PERCENT_FIELDS and v > 100:
+                errors.append(f"{label} must be between 0 and 100")
+            elif typ is int:
+                if not float(v).is_integer():
+                    errors.append(f"{label} must be a whole number")
+                else:
+                    f.value = int(v)
+            else:
+                f.value = float(v)
+        if errors:
+            raise ValueError("; ".join(errors))
+        return self
 
 
 # ---------------------------------------------------------------------------
