@@ -39,6 +39,16 @@ SME_MAX_REVENUE = 50_000_000.0
 SME_FIELDS = ("employees", "annual_revenue_eur")
 
 def _num(profile: CompanyProfile, key: str, *, include_estimates: bool) -> float | None:
+    """Read a numeric field.
+
+    Args:
+        profile: Intake to read from.
+        key: Numeric field key.
+        include_estimates: Count unconfirmed AI estimates. False for headline figures.
+
+    Returns:
+        The value as a float, or None if missing, non-numeric or an excluded estimate.
+    """
     v = profile.value(key)
     if v is None or isinstance(v, bool):
         return None
@@ -51,7 +61,17 @@ def _num(profile: CompanyProfile, key: str, *, include_estimates: bool) -> float
 
 
 def sme_status(employees: float | None, revenue: float | None) -> SmeStatus:
-    """SME if employees < 250 and revenue <= 50M. A single known disqualifier decides it."""
+    """Classify the company size: SME if employees < 250 and revenue <= EUR 50M.
+
+    A single known disqualifier decides it, so a large headcount alone gives ``"not_sme"``.
+
+    Args:
+        employees: Headcount, or None if unknown.
+        revenue: Annual revenue in EUR, or None if unknown.
+
+    Returns:
+        ``"sme"``, ``"not_sme"`` or ``"unknown"``.
+    """
     if employees is not None and employees >= SME_MAX_EMPLOYEES_EXCLUSIVE:
         return "not_sme"
     if revenue is not None and revenue > SME_MAX_REVENUE:
@@ -62,12 +82,21 @@ def sme_status(employees: float | None, revenue: float | None) -> SmeStatus:
 
 
 def _cents(amount: float) -> float:
-    """Round money to cents so results are exact (0.35 * 335000 is 117249.99999999999 in floating point)."""
+    """Round money to cents so results are exact (0.35 * 335000 is 117249.99999999999 in floating point).
+
+    Args:
+        amount: Amount in EUR.
+
+    Returns:
+        The amount rounded to two decimals.
+    """
     return round(amount, 2)
 
 
 @dataclass(frozen=True)
 class _Figures:
+    """Intermediate figures for one calculation pass (headline or scenario)."""
+
     personnel: float
     contractors: float
     depreciation: float
@@ -80,10 +109,20 @@ class _Figures:
 
     @property
     def tax_credit(self) -> float | None:
+        """Credit at the SME-dependent rate, or None if SME status is unknown."""
         return _cents(self.eligible * self.rate) if self.rate is not None else None
 
 
 def _figures(profile: CompanyProfile, *, include_estimates: bool) -> _Figures:
+    """Apply the cost rules once. Missing costs count as 0.
+
+    Args:
+        profile: Intake to calculate from.
+        include_estimates: Count unconfirmed AI estimates (True only for the scenario).
+
+    Returns:
+        The intermediate figures.
+    """
     def num(key: str) -> float | None:
         return _num(profile, key, include_estimates=include_estimates)
 
@@ -107,11 +146,23 @@ def _figures(profile: CompanyProfile, *, include_estimates: bool) -> _Figures:
 
 
 def _labels(keys: list[str]) -> str:
+    """Join the English labels of field keys for a warning message."""
     return ", ".join(FIELD_SPECS[k][1] for k in keys)
 
 
 def calculate(profile: CompanyProfile, today: date | None = None) -> CostCalculation:
-    """Headline figures from confirmed values only; unconfirmed AI estimates feed ``scenario``."""
+    """Compute eligible costs and the tax credit from the intake.
+
+    Headline figures use consultant-entered and extracted values only. Unconfirmed AI estimates are
+    left out and, if there are any, feed a separate ``scenario``.
+
+    Args:
+        profile: Validated intake.
+        today: Reference date for the claim-year window. Defaults to today.
+
+    Returns:
+        The full calculation, including warnings, a confidence level and the claim-year check.
+    """
     f = _figures(profile, include_estimates=False)
 
     relevant = (*COST_FIELDS, *SME_FIELDS)
@@ -213,7 +264,17 @@ def combine_eligibility(
     rd_reasoning: str,
     language: Language = "en",
 ) -> Eligibility:
-    """Naive verdict: any 'no' -> not eligible; all 'yes' -> eligible; otherwise unsure."""
+    """Combine the two eligibility checks: any "no" -> not eligible; all "yes" -> eligible; else unsure.
+
+    Args:
+        registered_in_germany: Field value, or None if unknown.
+        genuine_rd: Screening verdict.
+        rd_reasoning: Screening reasoning, appended to the registration sentence.
+        language: Language of the registration sentence (``"en"`` or ``"de"``).
+
+    Returns:
+        The verdict, both inputs as yes/no/unsure and the combined reasoning.
+    """
     reg: TriState = "unsure" if registered_in_germany is None else ("yes" if registered_in_germany else "no")
     checks = (reg, genuine_rd)
     verdict: EligibilityVerdict

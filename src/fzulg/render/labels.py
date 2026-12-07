@@ -249,10 +249,16 @@ FIELD_LABELS: dict[str, dict[str, str]] = {
 
 
 def labels(lang: str) -> dict[str, str]:
+    """Return the label table for ``"de"``, or the English one for anything else."""
     return DE if lang == "de" else EN
 
 
 def field_label(key: str, lang: str) -> str:
-    """Human label for a profile field key; unknown keys are shown prettified."""
+    """Human label for a profile field key; unknown keys are shown prettified.
+
+    Args:
+        key: Field key.
+        lang: ``"en"`` or ``"de"``.
+    """
     table = FIELD_LABELS["de" if lang == "de" else "en"]
     return table.get(key) or FIELD_LABELS["en"].get(key) or key.replace("_", " ").capitalize()

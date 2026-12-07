@@ -7,7 +7,14 @@ ClaimYearStatus = Literal["ok", "past", "future", "out_of_window", "missing"]
 
 
 def claim_year_window(today: date | None = None) -> tuple[int, int]:
-    """Return the four-year lookback and the current year, inclusive."""
+    """Return the window of claimable years: four years back up to the current year, inclusive.
+
+    Args:
+        today: Reference date. Defaults to today.
+
+    Returns:
+        ``(first, current)``, e.g. ``(2022, 2026)``.
+    """
     current = (today or date.today()).year
     return current - 4, current
 

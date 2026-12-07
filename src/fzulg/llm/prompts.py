@@ -1,4 +1,7 @@
-"""Prompt text for the three LLM tasks. Kept separate so it can be reviewed and tuned in one place."""
+"""System prompts and user-message builders for the five LLM tasks (extract, estimate, assess, draft, memo).
+
+Kept in one place so the wording can be reviewed and tuned without touching the client code.
+"""
 
 from __future__ import annotations
 
@@ -121,7 +124,15 @@ specific unsolved technical problem within the project). Only realistic points; 
 
 
 def profile_facts(profile: CompanyProfile, *, only_known: bool = True) -> str:
-    """Serialise the profile as JSON for the prompt, including provenance."""
+    """Serialise the profile as JSON for a prompt, with provenance and verified quotes.
+
+    Args:
+        profile: Intake to serialise.
+        only_known: Leave out missing fields. If False, they appear as ``null``.
+
+    Returns:
+        Indented JSON mapping each field key to its value, source, estimate note and quote.
+    """
     data: dict[str, object] = {}
     for key in FIELD_KEYS:
         f = profile.field(key)
@@ -142,6 +153,15 @@ def profile_facts(profile: CompanyProfile, *, only_known: bool = True) -> str:
 
 
 def extract_user_text(text: str | None, known: CompanyProfile | None) -> str:
+    """Build the user message for extraction (uploaded documents are sent as separate blocks).
+
+    Args:
+        text: Pasted text, or None.
+        known: Fields already filled in, listed as context, or None for a new enquiry.
+
+    Returns:
+        The message text.
+    """
     parts = []
     if known is not None:
         missing = known.missing_fields()
@@ -156,6 +176,14 @@ def extract_user_text(text: str | None, known: CompanyProfile | None) -> str:
 
 
 def estimate_user_text(profile: CompanyProfile) -> str:
+    """Build the user message for estimating missing fields.
+
+    Args:
+        profile: Current intake; known fields are context, missing ones are listed for estimation.
+
+    Returns:
+        The message text.
+    """
     missing = profile.missing_fields()
     return (
         f"Known fields:\n{profile_facts(profile)}\n\n"
@@ -166,6 +194,17 @@ def estimate_user_text(profile: CompanyProfile) -> str:
 def draft_user_text(
     profile: CompanyProfile, calculation: CostCalculation, language: Language, assessment: LLMRDAssessment
 ) -> str:
+    """Build the user message for the claim draft.
+
+    Args:
+        profile: Intake with provenance.
+        calculation: Computed figures; only eligible costs, SME status and missing inputs are passed.
+        language: Output language (``"en"`` or ``"de"``).
+        assessment: Screening verdict and reasoning.
+
+    Returns:
+        The message text.
+    """
     labels = {k: FIELD_SPECS[k][1] for k in FIELD_KEYS}
     missing = [labels[k] for k in profile.missing_fields()]
     estimated = [labels[k] for k in profile.estimated_fields()]
@@ -189,6 +228,15 @@ def draft_user_text(
 
 
 def assess_user_text(profile: CompanyProfile, language: Language) -> str:
+    """Build the user message for the R&D screening.
+
+    Args:
+        profile: Intake to screen.
+        language: Language of the reasoning (``"en"`` or ``"de"``).
+
+    Returns:
+        The message text.
+    """
     return (
         f"Company and project facts:\n{profile_facts(profile)}\n\n"
         f"Write the reasoning in {LANGUAGE_NAMES[language]}."
@@ -196,6 +244,16 @@ def assess_user_text(profile: CompanyProfile, language: Language) -> str:
 
 
 def memo_user_text(profile: CompanyProfile, language: Language, reasons: list[str]) -> str:
+    """Build the user message for the assessment memo.
+
+    Args:
+        profile: Intake that was screened.
+        language: Output language (``"en"`` or ``"de"``).
+        reasons: Why the screening found no claim.
+
+    Returns:
+        The message text.
+    """
     reason_text = "\n".join(f"- {r}" for r in reasons)
     return (
         f"Company and project facts:\n{profile_facts(profile)}\n\n"

@@ -54,6 +54,7 @@ LANG_TAG = {"en": "en-GB", "de": "de-DE"}
 
 
 def _el(tag: str, **attrs: str) -> OxmlElement:
+    """Create an OOXML element, e.g. ``_el("w:spacing", val="14")``; attributes get the ``w:`` prefix."""
     el = OxmlElement(tag)
     for k, v in attrs.items():
         el.set(qn(f"w:{k}"), v)
@@ -69,7 +70,10 @@ _RPR_ORDER = ("rStyle", "rFonts", "b", "bCs", "i", "iCs", "caps", "smallCaps", "
 
 
 def _insert(parent, child, order: tuple[str, ...]) -> None:
-    """Insert ``child`` into ``parent`` respecting the OOXML schema sequence ``order`` (Word is strict)."""
+    """Insert ``child`` into ``parent`` respecting the OOXML schema sequence ``order`` (Word is strict).
+
+    An existing element with the same tag is replaced.
+    """
     name = child.tag.split("}")[1]
     for old in parent.findall(child.tag):
         parent.remove(old)
@@ -106,6 +110,22 @@ def _run(
     caps: bool = False,
     spacing: float | None = None,
 ) -> Run:
+    """Add a formatted run of text to a paragraph.
+
+    Args:
+        par: Paragraph to add to.
+        text: Run text.
+        bold: Bold.
+        italic: Italic.
+        size: Font size in pt; None inherits from the style.
+        color: Text colour; None inherits.
+        font: Font name; None inherits.
+        caps: All caps.
+        spacing: Letter spacing in pt.
+
+    Returns:
+        The new run.
+    """
     run = par.add_run(text)
     if bold:
         run.bold = True
@@ -125,6 +145,7 @@ def _run(
 
 
 def _fmt(par: Paragraph, before: float = 0, after: float = 0, line: float | None = None, keep_next: bool = False) -> Paragraph:
+    """Set paragraph spacing (pt before/after, line multiple) and keep-with-next; returns ``par``."""
     pf = par.paragraph_format
     pf.space_before = Pt(before)
     pf.space_after = Pt(after)
@@ -136,7 +157,15 @@ def _fmt(par: Paragraph, before: float = 0, after: float = 0, line: float | None
 
 
 def _border(par: Paragraph, edge: str, *, sz: int = 4, color: str = HEX_RULE, space: int = 0) -> None:
-    """Paragraph border (sz in eighths of a point, space in points)."""
+    """Add a paragraph border.
+
+    Args:
+        par: Paragraph.
+        edge: ``"top"``, ``"bottom"``, ``"left"`` or ``"right"``.
+        sz: Line width in eighths of a point.
+        color: Hex colour without ``#``.
+        space: Gap between border and text in points.
+    """
     ppr = par._p.get_or_add_pPr()
     pbdr = ppr.find(qn("w:pBdr"))
     if pbdr is None:
@@ -155,6 +184,7 @@ def _border(par: Paragraph, edge: str, *, sz: int = 4, color: str = HEX_RULE, sp
 
 
 def _cell_border(cell: _Cell, edge: str, *, sz: int, color: str) -> None:
+    """Add a border to one table cell (``edge`` as in ``_border``)."""
     tc_pr = cell._tc.get_or_add_tcPr()
     borders = tc_pr.find(qn("w:tcBorders"))
     if borders is None:
@@ -181,6 +211,7 @@ def _table_borders(table: Table) -> None:
 
 
 def _set_widths(table: Table, widths_mm: list[float]) -> None:
+    """Fix the table layout and set each column's width in millimetres."""
     table.autofit = False
     tbl_pr = table._tbl.tblPr
     _insert(tbl_pr, _el("w:tblLayout", type="fixed"), _TBLPR_ORDER)
@@ -193,6 +224,7 @@ def _set_widths(table: Table, widths_mm: list[float]) -> None:
 
 
 def _row_flags(row: _Row, *, header: bool = False, cant_split: bool = True) -> None:
+    """Mark a row as a repeating header row and/or as not splitting across pages."""
     tr_pr = row._tr.get_or_add_trPr()
     if cant_split:
         tr_pr.append(_el("w:cantSplit"))
@@ -201,6 +233,7 @@ def _row_flags(row: _Row, *, header: bool = False, cant_split: bool = True) -> N
 
 
 def _cell_par(cell: _Cell, *, align: WD_ALIGN_PARAGRAPH | None = None, first: bool = True) -> Paragraph:
+    """Return the cell's first paragraph (``first=True``) or a new one, formatted for table text."""
     par = cell.paragraphs[0] if first else cell.add_paragraph()
     _fmt(par, 0, 0, 1.15)
     if align is not None:
@@ -218,12 +251,14 @@ def _cell_text(
     align: WD_ALIGN_PARAGRAPH | None = None,
     font: str = SANS,
 ) -> Paragraph:
+    """Write a single run of text into a cell's first paragraph and return that paragraph."""
     par = _cell_par(cell, align=align)
     _run(par, text, bold=bold, color=color, size=size, font=font)
     return par
 
 
 def _cell_blocks(cell: _Cell, blocks: list[dict[str, Any]], *, size: float = 9, color: RGBColor | None = None) -> None:
+    """Write ``text_blocks`` output into a cell (bullets as ``•`` lines, since cells have no list style)."""
     first = True
     for b in blocks:
         lines = [f"• {it}" for it in b["items"]] if b["type"] == "ul" else ["\n".join(b["lines"])]
@@ -240,6 +275,7 @@ def _cell_blocks(cell: _Cell, blocks: list[dict[str, Any]], *, size: float = 9, 
 
 
 def _header_row(table: Table, headers: list[str], *, right: frozenset[int] | set[int] = frozenset()) -> None:
+    """Fill the first row with bold headers; columns whose index is in ``right`` are right-aligned."""
     row = table.rows[0]
     _row_flags(row, header=True)
     for i, (cell, text) in enumerate(zip(row.cells, headers)):
@@ -250,6 +286,14 @@ def _header_row(table: Table, headers: list[str], *, right: frozenset[int] | set
 
 
 def _new_table(doc: DocxDocument, headers: list[str] | None, widths: list[float], *, right: frozenset[int] | set[int] = frozenset()) -> Table:
+    """Add a table in the document style.
+
+    Args:
+        doc: Document.
+        headers: Header texts, or None for a table without a header row.
+        widths: Column widths in mm; also sets the column count.
+        right: Indexes of right-aligned header columns.
+    """
     table = doc.add_table(rows=1 if headers else 0, cols=len(widths))
     table.alignment = WD_TABLE_ALIGNMENT.LEFT
     _table_borders(table)
@@ -259,6 +303,7 @@ def _new_table(doc: DocxDocument, headers: list[str] | None, widths: list[float]
 
 
 def _keep_together(table: Table) -> None:
+    """Keep all rows of a table on one page."""
     for row in table.rows[:-1]:
         for cell in row.cells:
             for par in cell.paragraphs:
@@ -272,6 +317,7 @@ def _keep_together(table: Table) -> None:
 
 def _style(doc: DocxDocument, name: str, *, font: str, size: float, color: RGBColor = INK, bold: bool | None = None,
            before: float = 0, after: float = 0, line: float | None = None, keep_next: bool = False) -> None:
+    """Restyle a built-in Word style (font, size in pt, colour, spacing) and drop its theme borders."""
     st = doc.styles[name]
     st.font.size = Pt(size)
     st.font.color.rgb = color
@@ -291,6 +337,7 @@ def _style(doc: DocxDocument, name: str, *, font: str, size: float, color: RGBCo
 
 
 def _setup(doc: DocxDocument, ctx: dict[str, Any]) -> None:
+    """Set A4 page size, margins, styles, document language and file properties."""
     section = doc.sections[0]
     section.page_width, section.page_height = Mm(PAGE_W), Mm(297)
     section.left_margin = section.right_margin = Mm(MARGIN_X)
@@ -319,6 +366,7 @@ def _setup(doc: DocxDocument, ctx: dict[str, Any]) -> None:
 
 
 def _footer(doc: DocxDocument, ctx: dict[str, Any]) -> None:
+    """Add the footer: disclaimer on the left, "Page X of Y" on the right."""
     L = ctx["L"]
     par = doc.sections[0].footer.paragraphs[0]
     _fmt(par, 0, 0)
@@ -335,6 +383,7 @@ def _footer(doc: DocxDocument, ctx: dict[str, Any]) -> None:
 
 
 def _field(par: Paragraph, instr: str) -> None:
+    """Append a Word field such as ``PAGE`` or ``NUMPAGES`` (Word updates the value when opened)."""
     fld = _el("w:fldSimple", instr=instr)
     r = OxmlElement("w:r")
     rpr = OxmlElement("w:rPr")
@@ -354,12 +403,14 @@ def _field(par: Paragraph, instr: str) -> None:
 
 
 def _eyebrow(doc: DocxDocument, text: str, *, after: float = 4) -> Paragraph:
+    """Add a small all-caps label line, e.g. "BSFZ APPLICATION DRAFT · REVIEW COPY"."""
     par = _fmt(doc.add_paragraph(), 0, after, 1.0)
     _run(par, text, bold=True, size=7.5, color=INK3, font=SANS, caps=True, spacing=0.7)
     return par
 
 
 def _heading(doc: DocxDocument, s: dict[str, Any], first: bool) -> Paragraph:
+    """Add a numbered section heading; every heading but the first gets a rule above it."""
     h = doc.add_heading(level=1)
     h.paragraph_format.tab_stops.add_tab_stop(Mm(7))
     if first:
@@ -372,6 +423,7 @@ def _heading(doc: DocxDocument, s: dict[str, Any], first: bool) -> Paragraph:
 
 
 def _comment(doc: DocxDocument, heading: Paragraph, note: dict[str, Any], L: dict[str, str]) -> None:
+    """Attach a margin note to a section heading as a Word comment."""
     text = note["label"] + (f" — {note['reason']}" if note["reason"] else "")
     comment = doc.add_comment(heading.runs, text=text, author=L["comment_author"], initials="AI")
     for remark in note["remarks"]:
@@ -379,6 +431,7 @@ def _comment(doc: DocxDocument, heading: Paragraph, note: dict[str, Any], L: dic
 
 
 def _body_blocks(doc: DocxDocument, blocks: list[dict[str, Any]], *, size: float | None = None) -> None:
+    """Write ``text_blocks`` output as body paragraphs and bulleted lists."""
     for b in blocks:
         if b["type"] == "ul":
             for item in b["items"]:
@@ -394,10 +447,12 @@ def _body_blocks(doc: DocxDocument, blocks: list[dict[str, Any]], *, size: float
 
 
 def _empty(doc: DocxDocument, text: str) -> None:
+    """Add a grey italic placeholder for an empty section."""
     _run(doc.add_paragraph(), text, italic=True, color=INK3)
 
 
 def _activities(doc: DocxDocument, s: dict[str, Any]) -> None:
+    """Add the work-packages table (activity, description, what it addresses)."""
     if not s["items"]:
         _empty(doc, s["empty"])
         return
@@ -415,6 +470,7 @@ def _activities(doc: DocxDocument, s: dict[str, Any]) -> None:
 
 
 def _costs(doc: DocxDocument, calc: dict[str, Any]) -> None:
+    """Add the cost table and its footnotes, kept together on one page."""
     widths = [TEXT_W - 34, 34]
     table = _new_table(doc, [calc["col_item"], calc["col_amount"]], widths, right={1})
     for r in calc["rows"]:
@@ -450,6 +506,7 @@ def _spacer(doc: DocxDocument) -> None:
 
 
 def _appendix(doc: DocxDocument, ctx: dict[str, Any]) -> None:
+    """Add the review appendix on a new page: eligibility (claims only), notes and intake data."""
     L, a = ctx["L"], ctx["appendix"]
     brk = doc.add_paragraph()
     _fmt(brk, 0, 0).add_run().add_break(WD_BREAK.PAGE)
@@ -526,10 +583,15 @@ def _appendix(doc: DocxDocument, ctx: dict[str, Any]) -> None:
 
 
 def render_docx(draft: Draft, mode: ExportMode = "review") -> bytes:
-    """Render the draft as a Word document and return the .docx bytes.
+    """Render the draft as a Word document.
 
-    ``mode="review"``: section confidence notes as Word comments + review appendix.
-    ``mode="clean"``: application text only, no comments.
+    Args:
+        draft: Draft to render.
+        mode: ``"review"`` adds section confidence notes as Word comments and the review appendix;
+            ``"clean"`` gives the application text only.
+
+    Returns:
+        The .docx bytes.
     """
     ctx = build_context(draft, mode)
     L = ctx["L"]

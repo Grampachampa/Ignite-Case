@@ -25,7 +25,15 @@ NEVER_ESTIMATE = frozenset({"company_name", "company_activity", "project_descrip
 
 
 def _coerce(key: str, value: FieldPrimitive) -> FieldPrimitive:
-    """Coerce an LLM value to the field's type; drop values that are invalid for the form."""
+    """Coerce a model value to the field's type, dropping values the form would reject.
+
+    Args:
+        key: Field key from ``FIELD_SPECS``.
+        value: Raw value from the model.
+
+    Returns:
+        The coerced value, or None if it is missing or invalid (negative, over 100 %, not a year...).
+    """
     if value is None:
         return None
     typ = FIELD_SPECS[key][0]
@@ -57,10 +65,13 @@ def merge_extraction(
 ) -> ExtractResponse:
     """Fill only the fields that are missing in ``profile`` from the LLM output.
 
+    Values the consultant or an earlier upload already supplied are never overwritten.
+
     Args:
         profile: Existing intake to preserve, or None for a new enquiry.
         extraction: Candidate values returned by the model.
-        estimating: Mark added values as estimates and omit source excerpts.
+        estimating: True for estimates: values are marked ``estimated``, source excerpts are dropped
+            and ``NEVER_ESTIMATE`` fields are skipped. False for extraction from sources.
 
     Returns:
         A copy of the intake and the fields filled by this operation.
@@ -92,6 +103,23 @@ def extract(
     text: str | None,
     known: CompanyProfile | None,
 ) -> ExtractResponse:
+    """Extract fields from uploaded documents and/or pasted text.
+
+    Quotes that cannot be found in the readable source text are removed, so a quote shown to the
+    consultant is always verbatim.
+
+    Args:
+        llm: Client used for the extraction call.
+        documents: Uploaded PDF or text files.
+        text: Pasted text, or None.
+        known: Existing intake when filling gaps from another document, or None for a new enquiry.
+
+    Returns:
+        The merged intake and the keys of the fields this call filled.
+
+    Raises:
+        LLMError: If the model call fails.
+    """
     extraction = llm.extract(documents, text, known)
     result = merge_extraction(known, extraction, estimating=False)
     _drop_unverified_excerpts(result, documents, text)
@@ -99,12 +127,20 @@ def extract(
 
 
 def _normalise(text: str) -> str:
-    """Ignore line wrapping and other whitespace differences in extracted text."""
+    """Collapse all whitespace to single spaces so line wrapping doesn't break quote matching."""
     return " ".join(text.split())
 
 
 def _source_texts(documents: list[SourceDocument], text: str | None) -> list[str]:
-    """Return readable source texts individually so an excerpt cannot span documents."""
+    """Return each source's normalised text separately, so a quote cannot span two documents.
+
+    Args:
+        documents: Uploaded files; PDF text is read with pypdf (unreadable PDFs yield nothing).
+        text: Pasted text, or None.
+
+    Returns:
+        Normalised, non-empty source texts.
+    """
     parts = [text or ""]
     for doc in documents:
         if doc.media_type == "application/pdf":
@@ -120,7 +156,13 @@ def _source_texts(documents: list[SourceDocument], text: str | None) -> list[str
 
 
 def _drop_unverified_excerpts(result: ExtractResponse, documents: list[SourceDocument], text: str | None) -> None:
-    """Keep an excerpt only when it occurs in a readable source."""
+    """Remove, in place, every quote on a newly filled field that does not occur in any source.
+
+    Args:
+        result: Extraction result to clean.
+        documents: Uploaded files the quotes should come from.
+        text: Pasted text, or None.
+    """
     sources = _source_texts(documents, text)
     for key in result.filled_fields:
         f = result.profile.field(key)
@@ -129,6 +171,18 @@ def _drop_unverified_excerpts(result: ExtractResponse, documents: list[SourceDoc
 
 
 def estimate(llm: LLMClient, profile: CompanyProfile) -> ExtractResponse:
+    """Ask the model to estimate the missing fields and mark the results as unconfirmed estimates.
+
+    Args:
+        llm: Client used for the estimate call.
+        profile: Current intake. If nothing is missing, it is returned unchanged without a model call.
+
+    Returns:
+        The intake with estimates added and the keys of the fields this call filled.
+
+    Raises:
+        LLMError: If the model call fails.
+    """
     if not profile.missing_fields():
         return ExtractResponse(profile=profile, filled_fields=[])
     extraction = llm.estimate(profile)
