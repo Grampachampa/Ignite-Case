@@ -69,11 +69,40 @@ def test_missing_values_counted_as_zero_and_flagged():
     assert any("counted as 0" in w for w in c.warnings)
 
 
-def test_estimated_inputs_lower_confidence(full_profile):
+def test_unconfirmed_cost_estimate_is_excluded_from_headline(full_profile):
     full_profile.personnel_costs_eur = FieldValue(value=400_000.0, source=Source.estimated, estimate_note="guess")
     c = calculate(full_profile)
     assert c.estimated_inputs == ["personnel_costs_eur"]
+    assert c.personnel_costs == 0
+    assert c.eligible_costs == pytest.approx(70_000 + 20_000)
+    assert c.missing_inputs == []  # estimated is not the same as missing
+    assert c.confidence == "weak"
+    assert c.scenario is not None
+    assert c.scenario.eligible_costs == pytest.approx(400_000 + 70_000 + 20_000)
+    assert c.scenario.tax_credit == pytest.approx(490_000 * 0.35)
+    assert any("Unconfirmed AI estimates" in w for w in c.warnings)
+
+
+def test_unconfirmed_size_estimate_leaves_sme_status_open(full_profile):
+    full_profile.employees = FieldValue(value=40, source=Source.estimated, estimate_note="guess")
+    c = calculate(full_profile)
+    assert c.sme_status == "unknown"
+    assert c.tax_credit is None
+    assert c.scenario.sme_status == "sme"
+    assert c.scenario.tax_credit == pytest.approx(c.eligible_costs * 0.35)
     assert c.confidence == "needs_review"
+
+
+def test_confirmed_estimate_counts(full_profile):
+    # Confirming an estimate turns it into a consultant value (source=user).
+    full_profile.personnel_costs_eur = FieldValue(value=400_000.0, source=Source.user)
+    c = calculate(full_profile)
+    assert c.scenario is None and c.estimated_inputs == []
+    assert c.personnel_costs == 400_000
+
+
+def test_no_scenario_without_estimates(full_profile):
+    assert calculate(full_profile).scenario is None
 
 
 @pytest.mark.parametrize(

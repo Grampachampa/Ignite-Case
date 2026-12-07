@@ -19,9 +19,10 @@ def test_merge_from_blank_sets_provenance():
     p = res.profile
     assert p.company_name.source == Source.extracted
     assert p.company_name.estimate_note is None
-    # a value with an estimate_note counts as estimated
-    assert p.annual_revenue_eur.source == Source.estimated
+    # a conversion note keeps the value 'extracted' (it is stated in the source)
+    assert p.annual_revenue_eur.source == Source.extracted
     assert "Converted" in p.annual_revenue_eur.estimate_note
+    assert p.estimated_fields() == []
     assert p.contractor_costs_eur.missing
     assert "contractor_costs_eur" not in res.filled_fields
     assert "company_name" in res.filled_fields

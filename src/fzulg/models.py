@@ -27,8 +27,8 @@ class Source(str, Enum):
     """Where a field value came from."""
 
     user = "user"
-    extracted = "extracted"  # stated in an uploaded document / pasted text
-    estimated = "estimated"  # inferred by the LLM; see ``estimate_note``
+    extracted = "extracted"  # stated in a source; estimate_note may document a conversion/derivation
+    estimated = "estimated"  # unconfirmed LLM estimate; excluded from headline figures until confirmed
 
 
 Language = Literal["en", "de"]
@@ -97,6 +97,7 @@ class CompanyProfile(BaseModel):
         return [k for k in FIELD_KEYS if self.field(k).missing]
 
     def estimated_fields(self) -> list[str]:
+        """Fields holding an AI estimate the consultant has not confirmed (confirming makes them ``user``)."""
         return [k for k in FIELD_KEYS if not self.field(k).missing and self.field(k).source == Source.estimated]
 
     @model_validator(mode="after")
@@ -138,7 +139,24 @@ class CompanyProfile(BaseModel):
 # ---------------------------------------------------------------------------
 
 
+class CostScenario(BaseModel):
+    """Outcome if all unconfirmed AI estimates turn out to be right. Never part of the claim figures."""
+
+    eligible_costs: float
+    cap_applied: bool
+    sme_status: SmeStatus
+    rate: float | None
+    tax_credit: float | None
+    tax_credit_if_sme: float
+    tax_credit_if_not_sme: float
+
+
 class CostCalculation(BaseModel):
+    """Headline figures use only consultant-entered and extracted values.
+
+    Unconfirmed AI estimates are excluded (treated like missing values) and only feed ``scenario``.
+    """
+
     personnel_costs: float
     contractor_costs: float
     contractor_eligible: float  # 70 % of contractor costs
@@ -155,7 +173,10 @@ class CostCalculation(BaseModel):
     # Missing calc-relevant field keys: cost fields (counted as 0) and, only when SME status is
     # unknown, employees / annual_revenue_eur (which make SME status undeterminable).
     missing_inputs: list[str]
-    estimated_inputs: list[str]  # field keys relevant to the calc that are estimated
+    # Calc-relevant fields holding *unconfirmed* AI estimates. They are excluded from the headline
+    # figures above (costs counted as 0, size figures ignored) and only used in ``scenario``.
+    estimated_inputs: list[str]
+    scenario: CostScenario | None = None  # present iff estimated_inputs is non-empty
     warnings: list[str]
     confidence: Confidence
     confidence_reason: str

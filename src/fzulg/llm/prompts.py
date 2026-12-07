@@ -59,7 +59,7 @@ clearly what was estimated and how (assumptions, figures used). Every estimate M
 - NEVER invent a project_description, company_name or company_activity. Return null for those if missing.
 - registered_in_germany may only be estimated from strong evidence (e.g. a German legal form such as GmbH).
 - Monetary values are plain numbers in EUR.
-- Write estimate_note in the same language as the known field values.
+- Write every estimate_note in English (it is shown in the English-language app), even if field values are German.
 """
 
 DRAFT_SYSTEM = """\

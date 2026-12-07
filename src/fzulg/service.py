@@ -73,7 +73,9 @@ def merge_extraction(
 ) -> ExtractResponse:
     """Fill only the fields that are missing in ``profile`` from the LLM output.
 
-    Values with an ``estimate_note`` (or any value when ``estimating``) are marked as estimated.
+    Extraction (``estimating=False``) yields ``extracted`` values: they are stated in a source, and any
+    note only documents a unit/currency conversion or simple derivation. Only the estimation step yields
+    ``estimated`` values, which stay out of the headline figures until the consultant confirms them.
     """
     result = profile.model_copy(deep=True) if profile else CompanyProfile()
     filled: list[str] = []
@@ -89,7 +91,7 @@ def merge_extraction(
         note = (item.estimate_note or "").strip() or None
         if estimating and note is None:
             note = "Estimated by AI (no explanation was given)."
-        source = Source.estimated if (estimating or note) else Source.extracted
+        source = Source.estimated if estimating else Source.extracted
         setattr(result, key, FieldValue(value=value, source=source, estimate_note=note))
         filled.append(key)
     return ExtractResponse(profile=result, filled_fields=filled)
@@ -122,7 +124,7 @@ def system_notes(profile: CompanyProfile, calculation: CostCalculation) -> list[
             Note(
                 origin="system",
                 severity="warning",
-                text=f"{_label(key)} is an AI estimate ({_display(f.value)}): "
+                text=f"{_label(key)} is an unconfirmed AI estimate ({_display(f.value)}): "
                 f"{f.estimate_note or 'no explanation given'}",
             )
         )
