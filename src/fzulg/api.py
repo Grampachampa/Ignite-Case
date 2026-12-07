@@ -16,7 +16,15 @@ from pydantic import ValidationError
 from . import service
 from .calc import calculate
 from .llm import LLMClient, LLMError, SourceDocument, create_llm, llm_mode
-from .models import CompanyProfile, CostCalculation, Draft, DraftRequest, ExtractResponse, ProfileRequest
+from .models import (
+    CompanyProfile,
+    CostCalculation,
+    Draft,
+    DraftRequest,
+    ExportMode,
+    ExtractResponse,
+    ProfileRequest,
+)
 
 load_dotenv()
 log = logging.getLogger(__name__)
@@ -115,20 +123,22 @@ def draft(req: DraftRequest, llm: LLM) -> Draft:
 
 
 @app.post("/api/export/{fmt}")
-def export(fmt: Literal["pdf", "docx"], draft: Draft) -> Response:
+def export(fmt: Literal["pdf", "docx"], draft: Draft, mode: ExportMode = "review") -> Response:
+    """Export a (possibly consultant-edited) draft. Cost figures are recomputed from its inputs."""
     from . import render
 
+    draft = service.refresh_calculation(draft)
     if fmt == "pdf":
         try:
-            data = render.render_pdf(draft)
+            data = render.render_pdf(draft, mode)
         except render.PdfRenderError as e:
             log.exception("PDF rendering failed")
             raise HTTPException(503, str(e)) from e
         media = "application/pdf"
     else:
-        data = render.render_docx(draft)
+        data = render.render_docx(draft, mode)
         media = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-    filename = render.export_filename(draft, fmt)
+    filename = render.export_filename(draft, fmt, mode)
     return Response(
         content=data,
         media_type=media,

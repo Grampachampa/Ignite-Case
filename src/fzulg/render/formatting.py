@@ -7,6 +7,7 @@ from datetime import date, datetime
 from typing import Any
 
 MISSING = "—"
+NBSP = "\u00a0"  # amounts and units must not be split across lines ("EUR 1,234", "25 %", "1.234 €")
 
 _MONTHS = {
     "en": [
@@ -35,14 +36,14 @@ def fmt_number(value: float | int | None, lang: str, decimals: int = 0) -> str:
 
 
 def fmt_eur(value: float | int | None, lang: str) -> str:
-    """Whole-euro amount: en ``EUR 1,234,567`` / de ``1.234.567 €``."""
+    """Whole-euro amount: en ``EUR 1,234,567`` / de ``1.234.567 €`` (non-breaking space)."""
     if value is None:
         return MISSING
     n = round(float(value))
     sign = "-" if n < 0 else ""
     if lang == "de":
-        return f"{sign}{_group(abs(n), '.')} €"
-    return f"{sign}EUR {_group(abs(n), ',')}"
+        return f"{sign}{_group(abs(n), '.')}{NBSP}€"
+    return f"{sign}EUR{NBSP}{_group(abs(n), ',')}"
 
 
 def fmt_pct(value: float | int | None, lang: str) -> str:
@@ -52,7 +53,7 @@ def fmt_pct(value: float | int | None, lang: str) -> str:
     v = float(value)
     decimals = 0 if abs(v - round(v)) < 1e-9 else 1
     num = fmt_number(v, lang, decimals)
-    return f"{num} %" if lang == "de" else f"{num}%"
+    return f"{num}{NBSP}%" if lang == "de" else f"{num}%"
 
 
 def fmt_rate(rate: float | None, lang: str) -> str:

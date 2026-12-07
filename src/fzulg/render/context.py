@@ -1,7 +1,23 @@
-"""Build a language-specific, fully formatted view model of a ``Draft``.
+"""Build a language- and mode-specific, fully formatted view model of a ``Draft``.
 
-Both the HTML template and the DOCX renderer consume this dictionary, so all formatting
-and label decisions are made exactly once.
+Both the HTML template and the DOCX renderer consume this dictionary, so every formatting,
+label and "what is shown in which mode" decision is made exactly once, here.
+
+Shape (abridged)::
+
+    {
+      "lang", "L", "mode", "review", "kind",
+      "eyebrow", "title", "meta": [str, ...], "footer": str, "rd_unsure": bool,
+      "sections": [
+        {"id", "num", "title", "type": "text" | "activities" | "costs" | "bullets",
+         "blocks" | "items" | "calc", "empty",
+         "note": None | {"level", "label", "reason", "remarks": [str, ...]}},
+      ],
+      "appendix": None | {"title", "eligibility": dict | None, "notes": [...], "inputs": [...],
+                          "subs": {"eligibility": "A.1 ...", ...}},
+    }
+
+``note`` is only ever set in review mode, ``appendix`` is None in clean mode.
 """
 
 from __future__ import annotations
@@ -9,15 +25,21 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from fzulg.models import FIELD_SPECS, CostCalculation, Draft, FieldValue, Source
+from fzulg.models import FIELD_SPECS, COST_FIELDS, CostCalculation, Draft, ExportMode, FieldValue, Source
 
-from .formatting import MISSING, fmt_date, fmt_eur, fmt_number, fmt_pct, fmt_rate, text_blocks
+from .formatting import MISSING, fmt_date, fmt_eur, fmt_number, fmt_pct, fmt_rate, parse_date, text_blocks
 from .labels import field_label, labels
 
+LEVELS = ("strong", "needs_review", "weak")
 
-def _badge(level: str, reason: str, L: dict[str, str]) -> dict[str, str]:
-    level = level if level in ("strong", "needs_review", "weak") else "needs_review"
-    return {"level": level, "label": L[f"conf_{level}"], "reason": reason or ""}
+
+def normalise_mode(mode: str | None) -> ExportMode:
+    return "clean" if mode == "clean" else "review"
+
+
+def short_field_label(key: str, lang: str) -> str:
+    """Field label without a trailing unit, e.g. ``Contractor costs`` instead of ``Contractor costs (EUR)``."""
+    return re.sub(r"\s*\((EUR|%)\)$", "", field_label(key, lang))
 
 
 def _to_number(value: Any) -> float | None:
@@ -77,64 +99,106 @@ def _source(fv: FieldValue) -> str:
     return fv.source or "user"
 
 
-def _calc_context(c: CostCalculation, lang: str, L: dict[str, str]) -> dict[str, Any]:
-    eur = lambda v: fmt_eur(v, lang)  # noqa: E731
-    sme_unknown = c.sme_status == "unknown"
-    cap_state = L["cap_applied"] if c.cap_applied else L["cap_not_applied"]
-    rows: list[dict[str, Any]] = [
-        {"label": L["row_personnel"], "value": eur(c.personnel_costs)},
-        {"label": L["row_contractor"], "value": eur(c.contractor_costs), "muted": True},
-        {"label": L["row_contractor_eligible"], "value": eur(c.contractor_eligible)},
-        {"label": L["row_depreciation"], "value": eur(c.depreciation)},
-        {"label": L["row_before_cap"], "value": eur(c.eligible_before_cap), "subtotal": True},
-        {
-            "label": L["row_cap"],
-            "value": f"{eur(c.cap)} ({cap_state})",
-            "flag": c.cap_applied,
-        },
-        {"label": L["row_eligible"], "value": eur(c.eligible_costs), "total": True},
-        {"label": L["row_sme"], "value": L[f"sme_{c.sme_status}"], "flag": sme_unknown},
-    ]
-    if sme_unknown or c.tax_credit is None:
-        rows += [
-            {"label": L["row_rate"], "value": L["rate_unknown"]},
-            {"label": L["row_credit_if_sme"], "value": eur(c.tax_credit_if_sme), "result": True},
-            {"label": L["row_credit_if_not_sme"], "value": eur(c.tax_credit_if_not_sme), "result": True},
-        ]
-    else:
-        rows += [
-            {"label": L["row_rate"], "value": fmt_rate(c.rate, lang)},
-            {"label": L["row_credit"], "value": eur(c.tax_credit), "result": True},
-        ]
-    for r in rows:
-        r["cls"] = " ".join(k for k in ("muted", "subtotal", "total", "result", "flag") if r.get(k))
+def _note(level: str, reason: str, L: dict[str, str], remarks: list[str] | None = None) -> dict[str, Any]:
+    level = level if level in LEVELS else "needs_review"
     return {
-        "rows": rows,
-        "sme_unknown": sme_unknown or c.tax_credit is None,
-        "missing": [field_label(k, lang) for k in c.missing_inputs],
-        "estimated": [field_label(k, lang) for k in c.estimated_inputs],
-        "warnings": [w for w in c.warnings if w and w.strip()],
-        "badge": _badge(c.confidence, c.confidence_reason, L),
+        "level": level,
+        "label": L[f"conf_{level}"],
+        "reason": (reason or "").strip(),
+        "remarks": [r for r in (remarks or []) if r],
     }
 
 
-def build_context(draft: Draft) -> dict[str, Any]:
-    lang = draft.language if draft.language in ("en", "de") else "en"
-    L = labels(lang)
-    p = draft.profile
+# ---------------------------------------------------------------------------
+# Costs
+# ---------------------------------------------------------------------------
 
-    company = p.value("company_name")
-    company = str(company).strip() if company is not None else MISSING
 
-    elig = draft.eligibility
-    tri = lambda v: L.get(f"tri_{v}", v)  # noqa: E731
+def _calc_view(c: CostCalculation, lang: str, L: dict[str, str], review: bool) -> dict[str, Any]:
+    num = lambda v: fmt_number(round(v), lang)  # noqa: E731  (amount column is headed "EUR" / "€")
+    eur = lambda v: fmt_eur(v, lang)  # noqa: E731
+    sme_unknown = c.sme_status == "unknown" or c.tax_credit is None or c.rate is None
 
-    appendix = []
+    contractor_label = (
+        L["row_contractor_of"].format(amount=eur(c.contractor_costs)) if c.contractor_costs else L["row_contractor"]
+    )
+    rows: list[dict[str, Any]] = [
+        {"label": L["row_personnel"], "value": num(c.personnel_costs)},
+        {"label": contractor_label, "value": num(c.contractor_eligible)},
+        {"label": L["row_depreciation"], "value": num(c.depreciation)},
+    ]
+    if c.cap_applied:
+        rows += [
+            {"label": L["row_before_cap"], "value": num(c.eligible_before_cap), "kind": "subtotal"},
+            {"label": L["row_cap"].format(cap=eur(c.cap)), "value": "−" + num(c.eligible_before_cap - c.eligible_costs)},
+        ]
+    rows.append({"label": L["row_eligible"], "value": num(c.eligible_costs), "kind": "total"})
+    if sme_unknown:
+        rows += [
+            {"label": L["row_rate_plain"], "value": L["rate_unknown"]},
+            {"label": L["row_credit_if_sme"], "value": num(c.tax_credit_if_sme), "kind": "result"},
+            {"label": L["row_credit_if_not_sme"], "value": num(c.tax_credit_if_not_sme), "kind": "result2"},
+        ]
+    else:
+        rows += [
+            {"label": L["row_rate"].format(sme=L[f"sme_{c.sme_status}"]), "value": fmt_rate(c.rate, lang)},
+            {"label": L["row_credit"], "value": num(c.tax_credit), "kind": "result"},
+        ]
+    for r in rows:
+        r.setdefault("kind", "")
+
+    footnotes = [L["formula"]]
+    if sme_unknown:
+        footnotes.append(L["sme_unknown_note"])
+
+    note = None
+    if review:
+        remarks: list[str] = []
+        est = list(c.estimated_inputs)
+        if est:
+            fields = ", ".join(short_field_label(k, lang) for k in est)
+            key = "est_excluded_one" if len(est) == 1 else "est_excluded_many"
+            remarks.append(L[key].format(n=len(est), fields=fields))
+            s = c.scenario
+            if s is not None:
+                if s.tax_credit is not None and s.sme_status != "unknown":
+                    remarks.append(L["scenario"].format(credit=eur(s.tax_credit), eligible=eur(s.eligible_costs)))
+                else:
+                    remarks.append(
+                        L["scenario_unknown"].format(
+                            sme=eur(s.tax_credit_if_sme), not_sme=eur(s.tax_credit_if_not_sme)
+                        )
+                    )
+        missing_costs = [k for k in c.missing_inputs if k in COST_FIELDS]
+        if missing_costs:
+            remarks.append(L["missing_costs"].format(fields=", ".join(short_field_label(k, lang) for k in missing_costs)))
+        missing_size = [k for k in c.missing_inputs if k not in COST_FIELDS]
+        if missing_size:
+            remarks.append(L["sme_missing"].format(fields=", ".join(short_field_label(k, lang) for k in missing_size)))
+        note = _note(c.confidence, c.confidence_reason, L, remarks)
+
+    return {
+        "rows": rows,
+        "col_item": L["col_item"],
+        "col_amount": L["col_amount"],
+        "footnotes": footnotes,
+        "sme_unknown": sme_unknown,
+        "note": note,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Review appendix
+# ---------------------------------------------------------------------------
+
+
+def _inputs(draft: Draft, lang: str, L: dict[str, str]) -> list[dict[str, Any]]:
+    rows = []
     for key in FIELD_SPECS:
-        fv = p.field(key)
+        fv = draft.profile.field(key)
         src = _source(fv)
         value = format_field_value(key, fv, lang)
-        appendix.append(
+        rows.append(
             {
                 "key": key,
                 "label": field_label(key, lang),
@@ -142,60 +206,186 @@ def build_context(draft: Draft) -> dict[str, Any]:
                 "blocks": text_blocks(value) if FIELD_SPECS[key][0] is str and value != MISSING else [],
                 "source": src,
                 "source_label": L.get(f"src_{src}", src),
-                "note": fv.estimate_note or "",
+                "note": (fv.estimate_note or "").strip(),
             }
         )
+    return rows
+
+
+def _notes(draft: Draft, L: dict[str, str]) -> list[dict[str, Any]]:
+    return [
+        {
+            "text": n.text.strip(),
+            "severity": n.severity,
+            "severity_label": L["note_warning"] if n.severity == "warning" else L["note_info"],
+            "origin": n.origin,
+            "origin_label": L["origin_system"] if n.origin == "system" else L["origin_llm"],
+        }
+        # warnings first, original order otherwise (sorted() is stable)
+        for n in sorted(draft.notes, key=lambda n: 0 if n.severity == "warning" else 1)
+        if n.text and n.text.strip()
+    ]
+
+
+def _eligibility(draft: Draft, L: dict[str, str]) -> dict[str, Any]:
+    e = draft.eligibility
+    tri = lambda v: L.get(f"tri_{v}", v)  # noqa: E731
+    tri_level = {"yes": "strong", "no": "weak", "unsure": "needs_review"}
+    verdict_level = {"eligible": "strong", "not_eligible": "weak", "unsure": "needs_review"}
+    return {
+        "rows": [
+            {"label": L["verdict"], "value": L.get(f"verdict_{e.verdict}", e.verdict),
+             "level": verdict_level.get(e.verdict, "needs_review"), "strong": True},
+            {"label": L["registered_in_germany"], "value": tri(e.registered_in_germany),
+             "level": tri_level.get(e.registered_in_germany, "needs_review"), "strong": False},
+            {"label": L["genuine_rd"], "value": tri(e.genuine_rd), "level": tri_level.get(e.genuine_rd, "needs_review"),
+             "strong": False},
+        ],
+        "reasoning_blocks": text_blocks(e.reasoning),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Whole document
+# ---------------------------------------------------------------------------
+
+
+def _claim_year(draft: Draft, L: dict[str, str]) -> str:
+    d = parse_date(draft.created_at)
+    if draft.profile.claim_year == "past":
+        if d is None:
+            return L["claim_year_past"]
+        return L["claim_year_past_range"].format(start=d.year - 4, end=d.year - 1)
+    return L["claim_year_current"].format(year=d.year) if d else L["claim_year_current_plain"]
+
+
+def build_context(draft: Draft, mode: ExportMode = "review") -> dict[str, Any]:
+    lang = draft.language if draft.language in ("en", "de") else "en"
+    mode = normalise_mode(mode)
+    review = mode == "review"
+    L = labels(lang)
+    p = draft.profile
+    kind = "assessment" if draft.kind == "assessment" else "claim"
+
+    company = p.value("company_name")
+    company = str(company).strip() if company is not None else MISSING
+
+    def scored(section) -> dict[str, Any] | None:
+        return _note(section.confidence, section.confidence_reason, L) if review and section else None
+
+    sections: list[dict[str, Any]] = [
+        {
+            "id": "summary",
+            "title": L["sec_summary"],
+            "type": "text",
+            "blocks": text_blocks(draft.project_summary.content),
+            "empty": L["no_content"],
+            # memos are not scored: the summary is a neutral restatement
+            "note": scored(draft.project_summary) if kind == "claim" else None,
+        }
+    ]
+
+    if kind == "claim":
+        tu = draft.technical_uncertainty
+        sections.append(
+            {
+                "id": "uncertainty",
+                "title": L["sec_uncertainty"],
+                "type": "text",
+                "blocks": text_blocks(tu.content if tu else ""),
+                "empty": L["no_content"],
+                "note": scored(tu),
+            }
+        )
+        acts = draft.rd_activities
+        sections.append(
+            {
+                "id": "activities",
+                "title": L["sec_activities"],
+                "type": "activities",
+                "items": [
+                    {
+                        "activity": a.activity,
+                        "description_blocks": text_blocks(a.description),
+                        "maps_to": a.maps_to,
+                    }
+                    for a in (acts.items if acts else [])
+                ],
+                "empty": L["no_activities"],
+                "cols": [L["col_activity"], L["col_description"], L["col_maps_to"]],
+                "note": scored(acts),
+            }
+        )
+        if draft.calculation is not None:
+            calc = _calc_view(draft.calculation, lang, L, review)
+            sections.append(
+                {
+                    "id": "costs",
+                    "title": L["sec_costs"],
+                    "type": "costs",
+                    "calc": calc,
+                    "empty": "",
+                    "note": calc["note"],
+                }
+            )
+    else:
+        memo = draft.assessment
+        blocks = text_blocks(memo.why_not_rd if memo else "")
+        if draft.eligibility.registered_in_germany == "no":
+            blocks = [{"type": "p", "lines": [L["not_registered"]]}] + blocks
+        sections.append(
+            {
+                "id": "assessment",
+                "title": L["sec_assessment"],
+                "type": "text",
+                "blocks": blocks,
+                "empty": L["no_content"],
+                "note": None,
+            }
+        )
+        sections.append(
+            {
+                "id": "what_would_change",
+                "title": L["sec_what_would_change"],
+                "type": "bullets",
+                "items": [s.strip() for s in (memo.what_would_change if memo else []) if s and s.strip()],
+                "empty": L["no_change_items"],
+                "note": None,
+            }
+        )
+
+    for i, s in enumerate(sections, start=1):
+        s["num"] = str(i)
+
+    appendix = None
+    if review:
+        parts = (["eligibility"] if kind == "claim" else []) + ["notes", "inputs"]
+        subs = {part: f"A.{i}  {L['sub_' + part]}" for i, part in enumerate(parts, start=1)}
+        appendix = {
+            "title": L["appendix_title"],
+            "subs": subs,
+            "eligibility": _eligibility(draft, L) if kind == "claim" else None,
+            "notes": _notes(draft, L),
+            "inputs": _inputs(draft, lang, L),
+        }
+
+    eyebrow = L["eyebrow_assessment"] if kind == "assessment" else L["eyebrow_claim"]
+    if review:
+        eyebrow = f"{eyebrow} · {L['review_copy']}"
 
     return {
         "lang": lang,
         "L": L,
+        "mode": mode,
+        "review": review,
+        "kind": kind,
         "company": company,
-        "claim_year": L["claim_year_past"] if p.claim_year == "past" else L["claim_year_current"],
-        "generated": fmt_date(draft.created_at, lang),
-        "project_title": (draft.project_title or "").strip() or MISSING,
-        "summary": {
-            "blocks": text_blocks(draft.project_summary.content),
-            "badge": _badge(draft.project_summary.confidence, draft.project_summary.confidence_reason, L),
-        },
-        "uncertainty": {
-            "blocks": text_blocks(draft.technical_uncertainty.content),
-            "badge": _badge(
-                draft.technical_uncertainty.confidence, draft.technical_uncertainty.confidence_reason, L
-            ),
-        },
-        "activities": {
-            "items": [
-                {
-                    "activity": a.activity,
-                    "description": a.description,
-                    "description_blocks": text_blocks(a.description),
-                    "maps_to": a.maps_to,
-                }
-                for a in draft.rd_activities.items
-            ],
-            "badge": _badge(draft.rd_activities.confidence, draft.rd_activities.confidence_reason, L),
-        },
-        "calc": _calc_context(draft.calculation, lang, L),
-        "eligibility": {
-            "verdict": elig.verdict,
-            "verdict_label": L.get(f"verdict_{elig.verdict}", elig.verdict),
-            "registered": elig.registered_in_germany,
-            "registered_label": tri(elig.registered_in_germany),
-            "genuine_rd": elig.genuine_rd,
-            "genuine_rd_label": tri(elig.genuine_rd),
-            "reasoning_blocks": text_blocks(elig.reasoning),
-        },
-        "notes": [
-            {
-                "text": n.text,
-                "severity": n.severity,
-                "severity_label": L["note_warning"] if n.severity == "warning" else L["note_info"],
-                "origin": n.origin,
-                "origin_label": L["origin_system"] if n.origin == "system" else L["origin_llm"],
-            }
-            # warnings first, original order otherwise
-            for n in sorted(draft.notes, key=lambda n: 0 if n.severity == "warning" else 1)
-            if n.text and n.text.strip()
-        ],
+        "eyebrow": eyebrow,
+        "doc_label": L["eyebrow_assessment"] if kind == "assessment" else L["eyebrow_claim"],
+        "title": (draft.project_title or "").strip() or MISSING,
+        "meta": [company, _claim_year(draft, L), fmt_date(draft.created_at, lang)],
+        "footer": L["footer_disclaimer"],
+        "rd_unsure": review and kind == "claim" and draft.eligibility.genuine_rd == "unsure",
+        "sections": sections,
         "appendix": appendix,
     }
