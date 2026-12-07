@@ -66,24 +66,36 @@ _ESTIMATES: dict[str, object] = {
 
 
 class FakeLLM:
-    """Returns canned data. Records calls so tests can assert on them."""
+    """Returns canned data and records every call in ``calls`` so tests can assert on them.
+
+    ``extract`` always returns the sample robotics enquiry, ``estimate`` fixed demo estimates. The
+    screening says "no" for website/redesign descriptions, "unsure" for very short ones, else "yes".
+    """
 
     def __init__(self, genuine_rd: TriState | None = None) -> None:
-        """``genuine_rd`` forces the screening verdict; by default it is derived from keywords."""
+        """Create the fake.
+
+        Args:
+            genuine_rd: Force the screening verdict (``"yes"``, ``"no"`` or ``"unsure"``). None derives
+                it from the project description as described above.
+        """
         self.calls: list[tuple[str, dict]] = []
         self.genuine_rd = genuine_rd
 
     def extract(
         self, documents: list[SourceDocument], text: str | None, known: CompanyProfile | None
     ) -> LLMExtraction:
+        """Return the sample robotics enquiry, whatever the input."""
         self.calls.append(("extract", {"documents": documents, "text": text, "known": known}))
         return SAMPLE_EXTRACTION.model_copy(deep=True)
 
     def estimate(self, profile: CompanyProfile) -> LLMExtraction:
+        """Return fixed demo estimates (never for name, activity, description or claim year)."""
         self.calls.append(("estimate", {"profile": profile}))
         return LLMExtraction(**{k: _ESTIMATES[k] for k in FIELD_KEYS})
 
     def assess(self, profile: CompanyProfile, language: Language) -> LLMRDAssessment:
+        """Return ``genuine_rd`` if forced, else a verdict from the description (see class docstring)."""
         self.calls.append(("assess", {"profile": profile, "language": language}))
         verdict = self.genuine_rd
         if verdict is None:
@@ -102,6 +114,7 @@ class FakeLLM:
         return LLMRDAssessment(genuine_rd=verdict, reasoning=reasoning)
 
     def generate_memo(self, profile: CompanyProfile, language: Language, reasons: list[str]) -> LLMAssessmentMemo:
+        """Return a fixed demo memo for a website redesign."""
         self.calls.append(("generate_memo", {"profile": profile, "language": language, "reasons": reasons}))
         return LLMAssessmentMemo(
             project_title="[Demo] Website redesign",
@@ -115,6 +128,7 @@ class FakeLLM:
     def generate_draft(
         self, profile: CompanyProfile, calculation: CostCalculation, language: Language, assessment: LLMRDAssessment
     ) -> LLMDraftOutput:
+        """Return a fixed demo draft for the sample project, in English or German."""
         self.calls.append(
             ("generate_draft", {"profile": profile, "calculation": calculation, "language": language, "assessment": assessment})
         )

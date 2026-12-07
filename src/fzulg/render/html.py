@@ -16,6 +16,7 @@ TEMPLATES_DIR = Path(__file__).parent / "templates"
 
 @lru_cache(maxsize=1)
 def _env() -> Environment:
+    """Return the Jinja environment (autoescaping, strict undefined variables), created once."""
     return Environment(
         loader=FileSystemLoader(TEMPLATES_DIR),
         autoescape=select_autoescape(enabled_extensions=("html", "jinja"), default=True),
@@ -28,6 +29,11 @@ def _env() -> Environment:
 def render_html(draft: Draft, mode: ExportMode = "review") -> str:
     """Render the draft as a complete, self-contained HTML document (CSS embedded).
 
-    ``mode="review"`` adds margin notes and the internal review appendix; ``"clean"`` omits them.
+    Args:
+        draft: Draft to render.
+        mode: ``"review"`` adds margin notes and the internal review appendix; ``"clean"`` omits them.
+
+    Returns:
+        The HTML document as a string.
     """
     return _env().get_template("draft.html.jinja").render(**build_context(draft, mode))

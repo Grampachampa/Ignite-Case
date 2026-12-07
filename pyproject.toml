@@ -1,7 +1,7 @@
 [project]
 name = "fzulg"
 version = "0.1.0"
-description = "Add your description here"
+description = "Turns a client enquiry into a first BSFZ application draft for the German R&D tax credit."
 authors = [
     { name = "Tim But", email = "grampachampa@gmail.com" }
 ]

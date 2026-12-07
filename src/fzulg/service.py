@@ -18,14 +18,16 @@ from .models import (
 
 
 class DraftBlockedError(ValueError):
-    """The draft cannot be generated from the current profile."""
+    """The draft cannot be generated from the current profile (no description, or claim year too old)."""
 
 
 def _label(key: str) -> str:
+    """Return the English form label for a field key."""
     return FIELD_SPECS[key][1]
 
 
 def _display(value: object) -> str:
+    """Format a field value for a note: ``yes``/``no`` for booleans, thousands separators for numbers."""
     if isinstance(value, bool):
         return "yes" if value else "no"
     if isinstance(value, float) and value.is_integer():
@@ -38,9 +40,15 @@ def _display(value: object) -> str:
 def system_notes(profile: CompanyProfile, calculation: CostCalculation | None) -> list[Note]:
     """Collect matters for the consultant to check outside the cost breakdown.
 
+    Covers missing values, unconfirmed estimates and implausible headcounts; for claims also the
+    claim year, the simplified SME test, the overhead allowance and depreciation.
+
     Args:
         profile: Intake used for the draft.
-        calculation: Claim calculation, or None for an assessment memo.
+        calculation: Claim calculation, or None for an assessment memo (cost-related notes are skipped).
+
+    Returns:
+        Notes with ``origin="system"``.
     """
     notes: list[Note] = []
     for key in profile.missing_fields():
@@ -103,6 +111,18 @@ def generate_draft(llm: LLMClient, profile: CompanyProfile, language: Language) 
     Screening before drafting matters: asking for a claim first biases the model towards
     finding R&D in it. Not eligible (routine work, or not registered in Germany) -> memo
     without activities or cost figures. Eligible or unsure -> claim draft.
+
+    Args:
+        llm: Client for the screening and drafting calls.
+        profile: Validated intake. Needs a project description.
+        language: Output language (``"en"`` or ``"de"``).
+
+    Returns:
+        A ``Draft`` of kind ``"claim"`` (with calculation) or ``"assessment"`` (without).
+
+    Raises:
+        DraftBlockedError: If the description is missing or the claim year is outside the window.
+        LLMError: If a model call fails.
     """
     if profile.field("project_description").missing:
         raise DraftBlockedError(
@@ -172,7 +192,14 @@ def generate_draft(llm: LLMClient, profile: CompanyProfile, language: Language) 
 
 
 def refresh_calculation(draft: Draft) -> Draft:
-    """Recompute cost figures from the draft's inputs (never trust figures sent back by the client)."""
+    """Recompute cost figures from the draft's inputs (never trust figures sent back by the client).
+
+    Args:
+        draft: Draft as sent by the browser, possibly edited.
+
+    Returns:
+        A copy with a fresh calculation for claims, or with no calculation for assessment memos.
+    """
     if draft.kind != "claim":
         return draft.model_copy(update={"calculation": None})
     return draft.model_copy(update={"calculation": calculate(draft.profile)})

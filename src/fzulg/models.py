@@ -4,8 +4,9 @@ Two families of models live here:
 
 * **App models** (``CompanyProfile``, ``CostCalculation``, ``Draft`` ...) — what the API
   sends to / receives from the frontend.
-* **LLM output models** (``LLMExtraction``, ``LLMDraftOutput``) — the schemas handed to
-  Claude via structured outputs. They are kept deliberately flat and simple.
+* **LLM output models** (``LLMExtraction``, ``LLMRDAssessment``, ``LLMDraftOutput``,
+  ``LLMAssessmentMemo``) — the schemas handed to Claude via structured outputs. They are kept
+  deliberately flat and simple.
 """
 
 from __future__ import annotations
@@ -48,14 +49,23 @@ FieldPrimitive = str | int | float | bool | None
 
 
 class FieldValue(BaseModel):
+    """One intake field with its provenance.
+
+    Attributes:
+        value: The value (str, int, float or bool), or None if missing.
+        source: ``user``, ``extracted`` or ``estimated``; None when missing.
+        estimate_note: How an estimate was made, or how an extracted value was converted.
+        source_excerpt: Verbatim quote from the source that states the value (extracted values only).
+    """
+
     value: FieldPrimitive = None
     source: Source | None = None
     estimate_note: str | None = None
-    # Verbatim quote from the source document that states the value (extracted values only).
     source_excerpt: str | None = None
 
     @property
     def missing(self) -> bool:
+        """True if there is no value or only whitespace."""
         return self.value is None or (isinstance(self.value, str) and not self.value.strip())
 
 
@@ -80,6 +90,12 @@ PERCENT_FIELDS: tuple[str, ...] = ("project_time_share_pct",)
 
 
 class CompanyProfile(BaseModel):
+    """The intake form: one ``FieldValue`` per key in ``FIELD_SPECS``.
+
+    Validation rejects wrong types, negative numbers, percentages over 100 and implausible years, and
+    normalises numbers to the field's int/float type.
+    """
+
     company_name: FieldValue = Field(default_factory=FieldValue)
     registered_in_germany: FieldValue = Field(default_factory=FieldValue)
     company_activity: FieldValue = Field(default_factory=FieldValue)
@@ -105,13 +121,16 @@ class CompanyProfile(BaseModel):
         return data
 
     def field(self, key: str) -> FieldValue:
+        """Return the field for a key from ``FIELD_KEYS``."""
         return getattr(self, key)
 
     def value(self, key: str) -> FieldPrimitive:
+        """Return a field's value, or None if it is missing (including blank strings)."""
         f = self.field(key)
         return None if f.missing else f.value
 
     def missing_fields(self) -> list[str]:
+        """Return the keys of all missing fields, in form order."""
         return [k for k in FIELD_KEYS if self.field(k).missing]
 
     def estimated_fields(self) -> list[str]:
@@ -251,6 +270,8 @@ class ExtractedBool(BaseModel):
 
 
 class LLMExtraction(BaseModel):
+    """Extraction or estimate output: every field, each with value, quote and note."""
+
     company_name: ExtractedStr
     registered_in_germany: ExtractedBool
     company_activity: ExtractedStr
@@ -266,18 +287,24 @@ class LLMExtraction(BaseModel):
 
 
 class LLMSection(BaseModel):
+    """A text section of the draft with the model's confidence in it."""
+
     content: str
     confidence: Confidence
     confidence_reason: str
 
 
 class RDActivity(BaseModel):
+    """One work package in the R&D activities table."""
+
     activity: str = Field(description="Short name of the qualifying R&D activity")
     description: str = Field(description="What is done and why it is systematic, novel work")
     maps_to: str = Field(description="Which part of the project description this activity addresses")
 
 
 class LLMActivities(BaseModel):
+    """The work packages with one confidence for the whole section."""
+
     items: list[RDActivity] = Field(
         description="Only activities that genuinely qualify as R&D. May be empty if none qualify."
     )
@@ -323,6 +350,8 @@ class LLMAssessmentMemo(BaseModel):
 
 
 class Eligibility(BaseModel):
+    """Combined eligibility check (see ``calc.combine_eligibility``)."""
+
     verdict: EligibilityVerdict
     registered_in_germany: TriState
     genuine_rd: TriState
@@ -330,16 +359,21 @@ class Eligibility(BaseModel):
 
 
 class Note(BaseModel):
+    """A note for the consultant. ``system`` notes come from code, ``llm`` notes from the model."""
+
     origin: Literal["system", "llm"]
     severity: Literal["info", "warning"] = "info"
     text: str
 
 
 def _now() -> str:
+    """Current UTC time as an ISO 8601 string."""
     return datetime.now(timezone.utc).isoformat()
 
 
 class AssessmentMemo(BaseModel):
+    """Memo-specific content of a ``Draft`` of kind ``"assessment"``."""
+
     why_not_rd: str
     what_would_change: list[str]
 
@@ -377,14 +411,20 @@ class Draft(BaseModel):
 
 
 class ExtractResponse(BaseModel):
+    """Result of ``/api/extract`` and ``/api/estimate``."""
+
     profile: CompanyProfile
     filled_fields: list[str]  # fields that were filled by this call
 
 
 class ProfileRequest(BaseModel):
+    """Body of ``/api/estimate`` and ``/api/calculate``."""
+
     profile: CompanyProfile
 
 
 class DraftRequest(BaseModel):
+    """Body of ``/api/draft``."""
+
     profile: CompanyProfile
     language: Language = "en"

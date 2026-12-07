@@ -34,15 +34,26 @@ LEVELS = ("strong", "needs_review", "weak")
 
 
 def normalise_mode(mode: str | None) -> ExportMode:
+    """Return ``"clean"`` for ``"clean"`` and ``"review"`` for anything else."""
     return "clean" if mode == "clean" else "review"
 
 
 def short_field_label(key: str, lang: str) -> str:
-    """Field label without a trailing unit, e.g. ``Contractor costs`` instead of ``Contractor costs (EUR)``."""
+    """Field label without a trailing unit, e.g. ``Contractor costs`` instead of ``Contractor costs (EUR)``.
+
+    Args:
+        key: Field key.
+        lang: ``"en"`` or ``"de"``.
+    """
     return re.sub(r"\s*\((EUR|%)\)$", "", field_label(key, lang))
 
 
 def _to_number(value: Any) -> float | None:
+    """Parse a number from an int, float or string in English (``1,234.5``) or German (``1.234,5``) style.
+
+    Returns:
+        The number, or None for booleans and unparseable values.
+    """
     if isinstance(value, bool):
         return None
     if isinstance(value, (int, float)):
@@ -64,7 +75,16 @@ def _to_number(value: Any) -> float | None:
 
 
 def format_field_value(key: str, fv: FieldValue, lang: str) -> str:
-    """Display string for a profile field value (``—`` when missing)."""
+    """Display string for a profile field value.
+
+    Args:
+        key: Field key; decides the format (yes/no, EUR amount, percentage, year, plain number or text).
+        fv: The field.
+        lang: ``"en"`` or ``"de"``.
+
+    Returns:
+        The formatted value, or ``—`` when missing.
+    """
     if fv.missing:
         return MISSING
     L = labels(lang)
@@ -94,6 +114,7 @@ def format_field_value(key: str, fv: FieldValue, lang: str) -> str:
 
 
 def _source(fv: FieldValue) -> str:
+    """Return the provenance key shown in the appendix: ``user``, ``extracted``, ``estimated`` or ``missing``."""
     if fv.missing:
         return "missing"
     if isinstance(fv.source, Source):
@@ -102,6 +123,17 @@ def _source(fv: FieldValue) -> str:
 
 
 def _note(level: str, reason: str, L: dict[str, str], remarks: list[str] | None = None) -> dict[str, Any]:
+    """Build a review-copy margin note.
+
+    Args:
+        level: ``"strong"``, ``"needs_review"`` or ``"weak"`` (anything else becomes ``needs_review``).
+        reason: One-sentence reason for the level.
+        L: Label table for the document language.
+        remarks: Extra lines shown under the reason, e.g. excluded estimates.
+
+    Returns:
+        ``{"level", "label", "reason", "remarks"}``.
+    """
     level = level if level in LEVELS else "needs_review"
     return {
         "level": level,
@@ -117,6 +149,18 @@ def _note(level: str, reason: str, L: dict[str, str], remarks: list[str] | None 
 
 
 def _calc_view(c: CostCalculation, lang: str, L: dict[str, str], review: bool) -> dict[str, Any]:
+    """Build the cost table, its footnotes and (review copy only) its margin note.
+
+    Args:
+        c: The calculation.
+        lang: ``"en"`` or ``"de"``.
+        L: Label table for ``lang``.
+        review: Whether to build the margin note.
+
+    Returns:
+        ``{"rows", "col_item", "col_amount", "footnotes", "sme_unknown", "note"}``. Each row is
+        ``{"label", "value", "kind"}`` where ``kind`` drives the rule above it in the table.
+    """
     num = lambda v: fmt_number(round(v), lang)  # noqa: E731  (amount column is headed "EUR" / "€")
     eur = lambda v: fmt_eur(v, lang)  # noqa: E731
     sme_unknown = c.sme_status == "unknown" or c.tax_credit is None or c.rate is None
@@ -195,6 +239,7 @@ def _calc_view(c: CostCalculation, lang: str, L: dict[str, str], review: bool) -
 
 
 def _inputs(draft: Draft, lang: str, L: dict[str, str]) -> list[dict[str, Any]]:
+    """Build the appendix table of every intake field with its value, source, quote and note."""
     rows = []
     for key in FIELD_SPECS:
         fv = draft.profile.field(key)
@@ -218,6 +263,7 @@ def _inputs(draft: Draft, lang: str, L: dict[str, str]) -> list[dict[str, Any]]:
 
 
 def _notes(draft: Draft, L: dict[str, str]) -> list[dict[str, Any]]:
+    """Build the appendix list of consultant notes, warnings first."""
     return [
         {
             "text": n.text.strip(),
@@ -233,6 +279,7 @@ def _notes(draft: Draft, L: dict[str, str]) -> list[dict[str, Any]]:
 
 
 def _eligibility(draft: Draft, L: dict[str, str]) -> dict[str, Any]:
+    """Build the appendix eligibility table (verdict and both checks) and the reasoning blocks."""
     e = draft.eligibility
     tri = lambda v: L.get(f"tri_{v}", v)  # noqa: E731
     tri_level = {"yes": "strong", "no": "weak", "unsure": "needs_review"}
@@ -256,11 +303,21 @@ def _eligibility(draft: Draft, L: dict[str, str]) -> dict[str, Any]:
 
 
 def _claim_year(draft: Draft, L: dict[str, str]) -> str:
+    """Return the claim-year line for the document header."""
     year = draft.profile.value("claim_year")
     return L["claim_year"].format(year=int(year)) if year is not None else L["claim_year_missing"]
 
 
 def build_context(draft: Draft, mode: ExportMode = "review") -> dict[str, Any]:
+    """Build the view model both renderers use (shape in the module docstring).
+
+    Args:
+        draft: Draft to render. Its ``language`` selects the labels and number formats.
+        mode: ``"review"`` adds margin notes and the appendix; ``"clean"`` leaves them out.
+
+    Returns:
+        The view model dictionary.
+    """
     lang = draft.language if draft.language in ("en", "de") else "en"
     mode = normalise_mode(mode)
     review = mode == "review"

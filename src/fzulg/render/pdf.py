@@ -25,6 +25,7 @@ _MARGINS: dict[str, dict[str, str]] = {
 
 
 def _footer(draft: Draft, mode: ExportMode) -> str:
+    """Build Chromium's footer template: disclaimer on the left, page numbers on the right."""
     ctx = build_context(draft, mode)
     L = ctx["L"]
     side = _MARGINS[ctx["mode"]]["left"]
@@ -41,7 +42,20 @@ def _footer(draft: Draft, mode: ExportMode) -> str:
 
 
 def html_to_pdf(html: str, footer_html: str | None = None, margin: dict[str, str] | None = None) -> bytes:
-    """Print an HTML string to an A4 PDF. Blocking; must not run inside an event loop."""
+    """Print an HTML string to an A4 PDF. Blocking; must not run inside an event loop.
+
+    Args:
+        html: Complete HTML document.
+        footer_html: Chromium footer template, or None for no header and footer.
+        margin: Page margins as CSS lengths (``top``, ``bottom``, ``left``, ``right``). Defaults to the
+            review-copy margins.
+
+    Returns:
+        The PDF bytes.
+
+    Raises:
+        PdfRenderError: If Chromium is not installed or printing fails.
+    """
     from playwright.sync_api import Error as PlaywrightError
     from playwright.sync_api import sync_playwright
 
@@ -75,6 +89,16 @@ def render_pdf(draft: Draft, mode: ExportMode = "review") -> bytes:
     Uses the Playwright *sync* API. If called from a thread that runs an asyncio loop
     (e.g. directly inside an ``async def`` endpoint) the work is moved to a helper thread,
     so it is safe either way - but prefer calling it from a plain ``def`` endpoint.
+
+    Args:
+        draft: Draft to render.
+        mode: ``"review"`` (two-column layout with margin notes and appendix) or ``"clean"``.
+
+    Returns:
+        The PDF bytes.
+
+    Raises:
+        PdfRenderError: If Chromium is not installed or printing fails.
     """
     mode = normalise_mode(mode)
     html = render_html(draft, mode)

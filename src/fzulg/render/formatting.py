@@ -22,11 +22,21 @@ _MONTHS = {
 
 
 def _group(n: int, sep: str) -> str:
+    """Group thousands of a whole number with ``sep``."""
     return f"{n:,}".replace(",", sep)
 
 
 def fmt_number(value: float | int | None, lang: str, decimals: int = 0) -> str:
-    """Thousands-grouped number: en ``1,234.5`` / de ``1.234,5``."""
+    """Thousands-grouped number: en ``1,234.5`` / de ``1.234,5``.
+
+    Args:
+        value: Number, or None.
+        lang: ``"en"`` or ``"de"``.
+        decimals: Decimal places.
+
+    Returns:
+        The formatted number, or ``—`` for None.
+    """
     if value is None:
         return MISSING
     s = f"{float(value):,.{decimals}f}"  # en style
@@ -36,7 +46,15 @@ def fmt_number(value: float | int | None, lang: str, decimals: int = 0) -> str:
 
 
 def fmt_eur(value: float | int | None, lang: str) -> str:
-    """Whole-euro amount: en ``EUR 1,234,567`` / de ``1.234.567 €`` (non-breaking space)."""
+    """Whole-euro amount: en ``EUR 1,234,567`` / de ``1.234.567 €`` (non-breaking space).
+
+    Args:
+        value: Amount in EUR, or None.
+        lang: ``"en"`` or ``"de"``.
+
+    Returns:
+        The rounded, formatted amount, or ``—`` for None.
+    """
     if value is None:
         return MISSING
     n = round(float(value))
@@ -47,7 +65,12 @@ def fmt_eur(value: float | int | None, lang: str) -> str:
 
 
 def fmt_pct(value: float | int | None, lang: str) -> str:
-    """Percentage given on a 0–100 scale: en ``60%`` / de ``60 %`` (one decimal if needed)."""
+    """Percentage given on a 0–100 scale: en ``60%`` / de ``60 %`` (one decimal if needed).
+
+    Args:
+        value: Percentage (0–100), or None.
+        lang: ``"en"`` or ``"de"``.
+    """
     if value is None:
         return MISSING
     v = float(value)
@@ -57,11 +80,24 @@ def fmt_pct(value: float | int | None, lang: str) -> str:
 
 
 def fmt_rate(rate: float | None, lang: str) -> str:
-    """Rate given as a fraction (0.25) → ``25%`` / ``25 %``."""
+    """Rate given as a fraction (0.25) → ``25%`` / ``25 %``.
+
+    Args:
+        rate: Fraction, or None.
+        lang: ``"en"`` or ``"de"``.
+    """
     return MISSING if rate is None else fmt_pct(rate * 100, lang)
 
 
 def parse_date(value: str | None) -> date | None:
+    """Parse an ISO timestamp to a date in the local time zone.
+
+    Args:
+        value: ISO 8601 string (a trailing ``Z`` is accepted), or None.
+
+    Returns:
+        The date, or None if empty or unparseable.
+    """
     if not value:
         return None
     try:
@@ -74,7 +110,15 @@ def parse_date(value: str | None) -> date | None:
 
 
 def fmt_date(value: str | None, lang: str) -> str:
-    """ISO timestamp → en ``7 December 2026`` / de ``7. Dezember 2026``."""
+    """ISO timestamp → en ``7 December 2026`` / de ``7. Dezember 2026``.
+
+    Args:
+        value: ISO 8601 string, or None.
+        lang: ``"en"`` or ``"de"``.
+
+    Returns:
+        The formatted date; the input unchanged if unparseable, ``—`` if empty.
+    """
     d = parse_date(value)
     if d is None:
         return value or MISSING
@@ -90,11 +134,14 @@ _BULLET = re.compile(r"^\s*-\s+")
 
 
 def text_blocks(text: str | None) -> list[dict[str, Any]]:
-    """Split free text into blocks.
+    """Split free text into paragraphs and bullet lists. No other markup is interpreted.
 
-    Returns a list of ``{"type": "p", "lines": [...]}`` (single newlines inside a paragraph
-    are kept as line breaks) and ``{"type": "ul", "items": [...]}`` for consecutive lines
-    starting with ``"- "``. No other markup is interpreted.
+    Args:
+        text: Text with blank lines between paragraphs and ``"- "`` bullets, or None.
+
+    Returns:
+        ``{"type": "p", "lines": [...]}`` blocks (single newlines kept as line breaks) and
+        ``{"type": "ul", "items": [...]}`` blocks for consecutive bullet lines.
     """
     if not text:
         return []

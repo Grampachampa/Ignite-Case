@@ -1,3 +1,9 @@
+"""FastAPI app: the ``/api`` routes, the sign-in config route and the built frontend.
+
+All ``/api`` routes go through ``require_reviewer``. The LLM client is injected with ``get_llm`` so
+tests can override it with ``FakeLLM``.
+"""
+
 from __future__ import annotations
 
 import json
@@ -39,6 +45,7 @@ FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    """Fail at startup, not on the first request, if the sign-in settings are incomplete."""
     reviewer_access()
     yield
 
@@ -55,6 +62,7 @@ def auth_config(access: Annotated[ReviewerAccess | None, Depends(reviewer_access
 
 @lru_cache
 def get_llm() -> LLMClient:
+    """FastAPI dependency returning the shared LLM client (created on first use)."""
     return create_llm()
 
 
@@ -62,6 +70,17 @@ LLM = Annotated[LLMClient, Depends(get_llm)]
 
 
 def _media_type(upload: UploadFile) -> str:
+    """Classify an upload by extension or content type.
+
+    Args:
+        upload: Uploaded file.
+
+    Returns:
+        ``"application/pdf"`` or ``"text/plain"`` (``.txt`` and ``.md``).
+
+    Raises:
+        HTTPException: 415 for any other file type.
+    """
     name = (upload.filename or "").lower()
     if name.endswith(".pdf") or upload.content_type == "application/pdf":
         return "application/pdf"
@@ -71,6 +90,17 @@ def _media_type(upload: UploadFile) -> str:
 
 
 async def _read_documents(files: list[UploadFile]) -> list[SourceDocument]:
+    """Read and check uploads: at most 10 files of up to 20 MB, non-empty, PDFs must start with ``%PDF``.
+
+    Args:
+        files: Uploaded files from the multipart form.
+
+    Returns:
+        The files as ``SourceDocument`` objects.
+
+    Raises:
+        HTTPException: 400, 413 or 415 when a check fails.
+    """
     if len(files) > MAX_FILES:
         raise HTTPException(413, f"Too many files (max {MAX_FILES}).")
     docs = []
@@ -91,6 +121,7 @@ T = TypeVar("T")
 
 
 def _llm_errors(fn: Callable[[], T]) -> T:
+    """Call ``fn`` and turn an ``LLMError`` into an HTTP 503 with the error message."""
     try:
         return fn()
     except LLMError as e:
@@ -99,6 +130,7 @@ def _llm_errors(fn: Callable[[], T]) -> T:
 
 @review_api.get("/health")
 def health() -> dict[str, str]:
+    """Report that the API is up and which LLM mode it runs in."""
     return {"status": "ok", "llm_mode": llm_mode()}
 
 
@@ -109,6 +141,21 @@ async def extract(
     text: Annotated[str | None, Form()] = None,
     profile: Annotated[str | None, Form()] = None,
 ) -> ExtractResponse:
+    """Extract intake fields from uploads and/or pasted text (multipart form).
+
+    Args:
+        llm: Injected LLM client.
+        files: PDF or text files.
+        text: Pasted text.
+        profile: JSON of the current ``CompanyProfile`` when filling gaps; only missing fields are filled.
+
+    Returns:
+        The merged intake and the fields this call filled.
+
+    Raises:
+        HTTPException: 400 without any input, 413/415 for bad uploads, 422 for an invalid profile,
+            503 if the model call fails.
+    """
     docs = await _read_documents(files)
     if text and len(text) > MAX_TEXT_CHARS:
         raise HTTPException(413, "Pasted text is too long.")
@@ -125,16 +172,24 @@ async def extract(
 
 @review_api.post("/estimate")
 def estimate(req: ProfileRequest, llm: LLM) -> ExtractResponse:
+    """Estimate missing fields; the results are marked as unconfirmed estimates."""
     return _llm_errors(lambda: intake.estimate(llm, req.profile))
 
 
 @review_api.post("/calculate")
 def calc(req: ProfileRequest) -> CostCalculation:
+    """Recalculate costs and the tax credit (no model call; the form calls this on every change)."""
     return calculate(req.profile)
 
 
 @review_api.post("/draft")
 def draft(req: DraftRequest, llm: LLM) -> Draft:
+    """Screen the project and generate a claim draft or an assessment memo.
+
+    Raises:
+        HTTPException: 422 if drafting is blocked (no description, claim year too old), 503 if a
+            model call fails.
+    """
     try:
         return _llm_errors(lambda: service.generate_draft(llm, req.profile, req.language))
     except service.DraftBlockedError as e:
@@ -143,7 +198,19 @@ def draft(req: DraftRequest, llm: LLM) -> Draft:
 
 @review_api.post("/export/{fmt}")
 def export(fmt: Literal["pdf", "docx"], draft: Draft, mode: ExportMode = "review") -> Response:
-    """Export a (possibly consultant-edited) draft. Cost figures are recomputed from its inputs."""
+    """Export a (possibly consultant-edited) draft. Cost figures are recomputed from its inputs.
+
+    Args:
+        fmt: ``"pdf"`` or ``"docx"``.
+        draft: The draft as currently shown in the browser.
+        mode: ``"review"`` (margin notes and appendix) or ``"clean"`` (application text only).
+
+    Returns:
+        The file as an attachment download.
+
+    Raises:
+        HTTPException: 503 if PDF rendering fails (e.g. Chromium is not installed).
+    """
     from . import render
 
     draft = service.refresh_calculation(draft)
