@@ -10,6 +10,9 @@ all, and then writes either a **claim draft** or a short **assessment memo** exp
 does not qualify. Drafts are editable in the browser and export to PDF or Word, as a *review copy* (with
 confidence notes, eligibility check and consultant notes) or a *clean copy*.
 
+Open **Enquiries** to resume a saved intake, see which cases have drafts ready for review, or revisit
+earlier versions. Each case saves separately in the browser as you work.
+
 ## Setup and run
 
 Requirements: [uv](https://docs.astral.sh/uv/), Node 20+, an Anthropic API key in `.env`
@@ -32,6 +35,7 @@ and the frontend with `cd frontend && npm run dev` (proxies `/api`).
 
 ```sh
 uv run pytest                                  # unit + API tests, LLM replaced by a fake (no key needed)
+uv run pytest tests/test_enquiries_browser.py   # queue tests, requires the built frontend and Chromium
 uv run pytest -m live                          # opt-in: real model calls, a few cents
 uv run pytest -m live tests/test_e2e_examples.py   # the example enquiries end to end
 ```
@@ -41,6 +45,7 @@ uv run pytest -m live tests/test_e2e_examples.py   # the example enquiries end t
 | **Sample enquiry** (`tests/example_inputs/vibration_sensors.txt`) | The challenge's reference case with stated costs and a 2026 claim year. | Extracts the fields and checks verbatim evidence for key inputs. EUR 335,000 eligible at the 35% SME rate gives **EUR 117,250**. The result is a claim draft with four export variants. |
 | **Routine work** (`website_redesign.txt`) | A Rails → React migration whose only "uncertainty" is management approval. | The description is kept, the screening says "not R&D", and the result is an assessment memo with **no activities and no cost figures**. |
 | **Incomplete enquiry** (in `test_e2e_examples.py`) | R&D with no cost figures or claim year. | Extraction leaves gaps visible. Optional estimates preserve existing values and feed a separate scenario. The draft flags the missing year and exports in all four variants. |
+| Browser queue tests (`tests/test_enquiries_browser.py`) | Switch between two cases and reopen legacy data. | Intakes and their draft versions survive reload. Legacy drafts remain accessible even when they describe a different project from the active intake. |
 | Unit / API tests | Cost rules and edge cases (cap, SME boundaries at 250 / EUR 50M, missing inputs), the claim-year window, input validation (negative costs, % > 100, bad years, bad files), merge rules, quote verification, both draft kinds, exports. | Every rule is deterministic and checked without the model. |
 
 ## Main decisions
@@ -83,12 +88,10 @@ use the brief’s simplified 2026 rules and ask the consultant to verify the app
 - the 20% overhead allowance for projects started from 2026
 - that depreciation must cover equipment used only for the project
 
-**Stack: FastAPI + React rather than all-Python (Streamlit / NiceGUI).** The useful parts of the UI are
-fiddly: per-field provenance badges and quotes, a live calculation panel, and an editable document
-preview with margin notes. React handles that cleanly; Python stays responsible for everything that
-must be correct. The backend is stateless; drafts and the current case live in the browser
-(`localStorage`). That keeps a local single-user tool simple. The trade-off is that nothing is shared
-between consultants (see below).
+**FastAPI and React.** I considered Streamlit and NiceGUI. React gave me finer control over the
+editable document preview, per-field provenance and live calculation panel. FastAPI validates the
+inputs and computes the credit in Python. The backend is stateless. The browser stores each intake
+and its draft versions together in `localStorage`, scoped to the current browser profile and app address.
 
 **Model: Claude Haiku 5.5.** Extraction and drafting are well-scoped, structured tasks, and the live
 tests pass with it at low/medium effort, at a fraction of the cost and latency of a larger model. The
@@ -104,9 +107,8 @@ rejected because it needs GTK on Windows. Layout rules are in
 
 ## What I'd do next / before daily use
 
-1. **A shared case queue.** A small database plus auth, with enquiry status (new → drafted → reviewed →
-   submitted) and an audit trail. Browser storage is fine for one consultant on one machine, not for a
-   team.
+1. **Shared access and review tracking.** A database and sign-in would let consultants hand off an
+   enquiry across devices, record who approved it and track submissions.
 2. **Evaluate against real outcomes.** Build a labelled set of past enquiries with BSFZ decisions, then
    measure the screening verdict and tune the prompts against it. Today the quality signal is the live
    tests plus manual review.
@@ -128,7 +130,7 @@ above cover the required reference and routine-work enquiries plus a case with m
 | Germany and genuine R&D checks | Implemented as preliminary screening with reasons and an assessment memo when the inputs fail a check. |
 | PDF or Word download | Implemented in both formats, with review and clean copies. |
 | Confidence scores | Implemented for the summary, technical uncertainty, R&D activities and cost estimate in the review copy. |
-| Queue of pending enquiries and drafts | Partial. The browser stores one active intake and a history of generated drafts. A consultant cannot keep several pending intakes or track them by status. |
+| Queue of pending enquiries and drafts | Implemented for local use. Each enquiry has its own saved intake, status and draft history. Existing intakes and drafts are migrated automatically. |
 | Dutch WBSO comparison | Open. |
 
 The brief also requires a repository link or ZIP and a tool link or short screen recording with the

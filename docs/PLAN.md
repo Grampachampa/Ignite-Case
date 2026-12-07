@@ -27,8 +27,9 @@ Locally-run web app that helps a consultant prepare a BSFZ application draft
    or DOCX (python-docx), as a *review copy* (margin notes, eligibility, consultant
    notes, input appendix) or a *clean copy* (content only). Cost figures are
    recomputed server-side from the draft's inputs on export. See DOCUMENT_DESIGN.md.
-7. **History** — current form + all generated drafts are kept in browser
-   `localStorage`; a history panel lists past drafts to reopen / delete.
+7. **Enquiries** — the browser stores each intake with its own draft versions in `localStorage`.
+   The queue shows intake progress and opens the current form or latest draft. The enquiry’s
+   history can reopen an earlier draft or restore its inputs.
 
 ## Form fields (`CompanyProfile`)
 
