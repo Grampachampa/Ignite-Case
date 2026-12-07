@@ -1,0 +1,366 @@
+import { ArrowRight, CircleCheck, CircleDashed, FileUp, Languages, Sparkles, Wand2 } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { toast } from 'sonner'
+import { CalcPanel } from '../components/CalcPanel'
+import { FieldInput } from '../components/FieldInput'
+import { UploadZone } from '../components/UploadZone'
+import { Button } from '../components/ui/button'
+import { Card } from '../components/ui/card'
+import { useConfirm } from '../components/ui/confirm'
+import { Modal } from '../components/ui/dialog'
+import { Segmented } from '../components/ui/segmented'
+import { Tooltip } from '../components/ui/tooltip'
+import { api, errorMessage } from '../lib/api'
+import { emptyField, FIELD_LABEL, FIELD_SPECS, FORM_SECTIONS, isMissing, missingFields, numValue } from '../lib/fields'
+import { cn } from '../lib/utils'
+import type { CompanyProfile, CostCalculation, ExtractResponse, FieldKey, FieldPrimitive, Language } from '../types'
+import { FIELD_KEYS } from '../types'
+
+const WIDE: FieldKey[] = ['company_activity', 'project_description']
+
+function useLiveCalculation(profile: CompanyProfile) {
+  const [calc, setCalc] = useState<CostCalculation | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const key = JSON.stringify(profile)
+
+  useEffect(() => {
+    const ctrl = new AbortController()
+    const t = window.setTimeout(() => {
+      setLoading(true)
+      api
+        .calculate(JSON.parse(key) as CompanyProfile, ctrl.signal)
+        .then((c) => {
+          setCalc(c)
+          setError(null)
+        })
+        .catch((e) => {
+          if (!ctrl.signal.aborted) setError(errorMessage(e))
+        })
+        .finally(() => {
+          if (!ctrl.signal.aborted) setLoading(false)
+        })
+    }, 300)
+    return () => {
+      window.clearTimeout(t)
+      ctrl.abort()
+    }
+  }, [key])
+
+  return { calc, loading, error }
+}
+
+export function FormScreen({
+  profile,
+  onProfileChange,
+  language,
+  onLanguageChange,
+  onGenerate,
+  generating,
+}: {
+  profile: CompanyProfile
+  onProfileChange: (updater: (p: CompanyProfile) => CompanyProfile) => void
+  language: Language
+  onLanguageChange: (l: Language) => void
+  onGenerate: () => void
+  generating: boolean
+}) {
+  const confirm = useConfirm()
+  const { calc, loading: calcLoading, error: calcError } = useLiveCalculation(profile)
+  const [highlight, setHighlight] = useState<Set<string>>(new Set())
+  const [fillOpen, setFillOpen] = useState(false)
+  const [fillFiles, setFillFiles] = useState<File[]>([])
+  const [fillText, setFillText] = useState('')
+  const [busy, setBusy] = useState<null | 'extract' | 'estimate'>(null)
+  const highlightTimer = useRef<number | undefined>(undefined)
+
+  const missing = useMemo(() => missingFields(profile), [profile])
+  const filled = FIELD_KEYS.length - missing.length
+  const noDescription = isMissing(profile.project_description)
+
+  const setField = (k: FieldKey, value: FieldPrimitive) =>
+    onProfileChange((p) => ({
+      ...p,
+      // Editing by hand => source "user", note cleared. Clearing => value/source null.
+      [k]: value === null ? emptyField() : { value, source: 'user', estimate_note: null },
+    }))
+
+  const applyFilled = (resp: ExtractResponse) => {
+    const keys = resp.filled_fields.filter((k): k is FieldKey => (FIELD_KEYS as readonly string[]).includes(k))
+    // Apply only the fields the backend reports as filled, onto the *latest* profile.
+    onProfileChange((p) => {
+      const next = { ...p }
+      for (const k of keys) next[k] = resp.profile[k]
+      return next
+    })
+    setHighlight(new Set(keys))
+    window.clearTimeout(highlightTimer.current)
+    highlightTimer.current = window.setTimeout(() => setHighlight(new Set()), 2600)
+    return keys
+  }
+
+  const scrollToField = (k: string) => {
+    const el = document.querySelector<HTMLElement>(`[data-field="${k}"]`)
+    if (!el) return
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    window.setTimeout(() => el.querySelector<HTMLElement>('input, textarea, button')?.focus({ preventScroll: true }), 350)
+  }
+
+  const runFill = async () => {
+    setBusy('extract')
+    try {
+      const resp = await api.extract({ files: fillFiles, text: fillText, profile })
+      const keys = applyFilled(resp)
+      setFillOpen(false)
+      setFillFiles([])
+      setFillText('')
+      if (keys.length) toast.success(`Filled ${keys.length} missing field${keys.length === 1 ? '' : 's'} from the document`, { description: keys.map(FIELD_LABEL).join(', ') })
+      else toast.info('No additional information found', { description: 'The document did not contain values for the missing fields.' })
+    } catch (e) {
+      toast.error('Extraction failed', { description: errorMessage(e) })
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const runEstimate = async () => {
+    const ok = await confirm({
+      title: `Estimate ${missing.length} missing field${missing.length === 1 ? '' : 's'} with AI?`,
+      description: (
+        <>
+          The AI will estimate the remaining values from what is already known. Every estimate is marked{' '}
+          <span className="font-medium text-violet-700">Estimated (AI)</span> with a note explaining how it was derived, and
+          flagged in the draft. Existing values are never overwritten, and the project description is never invented.
+        </>
+      ),
+      confirmLabel: 'Estimate missing',
+    })
+    if (!ok) return
+    setBusy('estimate')
+    try {
+      const resp = await api.estimate(profile)
+      const keys = applyFilled(resp)
+      if (keys.length) toast.success(`Estimated ${keys.length} field${keys.length === 1 ? '' : 's'}`, { description: 'Review the notes under each estimated field.' })
+      else toast.info('Nothing could be estimated', { description: 'There is not enough information to estimate the remaining fields.' })
+    } catch (e) {
+      toast.error('Estimation failed', { description: errorMessage(e) })
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const employees = numValue(profile, 'employees')
+  const headcount = numValue(profile, 'project_headcount')
+  const headcountWarning =
+    employees !== null && headcount !== null && headcount > employees
+      ? `More people on the project (${headcount}) than employees (${employees}) — please check.`
+      : null
+
+  const generateButton = (
+    <Tooltip content={noDescription ? 'Add an R&D project description first — the AI never invents one.' : null}>
+      <span className="inline-flex">
+        <Button variant="primary" onClick={onGenerate} disabled={noDescription || !!busy} loading={generating} icon={<Wand2 className="size-4" />}>
+          Generate draft
+        </Button>
+      </span>
+    </Tooltip>
+  )
+
+  return (
+    <div className="mx-auto max-w-7xl px-4 pb-16 sm:px-6">
+      {/* Toolbar */}
+      <div className="sticky top-14 z-20 -mx-4 mb-5 border-b border-zinc-200/70 bg-zinc-50/85 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="hidden w-32 sm:block">
+              <div className="mb-1 flex justify-between text-[11px] text-zinc-500 tabular">
+                <span>Completeness</span>
+                <span>
+                  {filled}/{FIELD_KEYS.length}
+                </span>
+              </div>
+              <div className="h-1.5 overflow-hidden rounded-full bg-zinc-200">
+                <div
+                  className={cn('h-full rounded-full transition-all duration-500', missing.length ? 'bg-brand-500' : 'bg-emerald-500')}
+                  style={{ width: `${(filled / FIELD_KEYS.length) * 100}%` }}
+                />
+              </div>
+            </div>
+            {missing.length > 0 ? (
+              <Tooltip content={`Missing: ${missing.map(FIELD_LABEL).join(', ')}`}>
+                <button
+                  type="button"
+                  onClick={() => scrollToField(missing[0])}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800 ring-1 ring-amber-200 ring-inset hover:bg-amber-100"
+                >
+                  <CircleDashed className="size-3.5" />
+                  {missing.length} field{missing.length === 1 ? '' : 's'} missing
+                </button>
+              </Tooltip>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700 ring-1 ring-emerald-200 ring-inset">
+                <CircleCheck className="size-3.5" /> All fields complete
+              </span>
+            )}
+          </div>
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            <Button
+              variant="secondary"
+              size="md"
+              onClick={() => setFillOpen(true)}
+              disabled={!missing.length || !!busy || generating}
+              loading={busy === 'extract'}
+              icon={<FileUp className="size-4" />}
+            >
+              <span className="hidden md:inline">Fill missing from another document</span>
+              <span className="md:hidden">Fill from document</span>
+            </Button>
+            <Button
+              variant="secondary"
+              onClick={runEstimate}
+              disabled={!missing.length || !!busy || generating}
+              loading={busy === 'estimate'}
+              icon={<Sparkles className="size-4 text-violet-600" />}
+            >
+              Estimate missing with AI
+            </Button>
+            <div className="mx-1 hidden h-6 w-px bg-zinc-200 sm:block" />
+            {generateButton}
+          </div>
+        </div>
+      </div>
+
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px] xl:grid-cols-[minmax(0,1fr)_368px]">
+        <div className="min-w-0 space-y-5">
+          {FORM_SECTIONS.map((s, idx) => {
+            const sMissing = s.fields.filter((k) => isMissing(profile[k])).length
+            return (
+              <Card key={s.id} className="p-5 sm:p-6">
+                <div className="mb-4 flex items-start justify-between gap-4">
+                  <div>
+                    <h2 className="flex items-center gap-2 text-[15px] font-semibold text-zinc-900">
+                      <span className="grid size-5 place-items-center rounded-md bg-zinc-100 text-[11px] font-semibold text-zinc-500">
+                        {idx + 1}
+                      </span>
+                      {s.title}
+                    </h2>
+                    <p className="mt-1 text-[13px] text-zinc-500">{s.description}</p>
+                  </div>
+                  <span className={cn('mt-0.5 text-xs whitespace-nowrap tabular', sMissing ? 'text-amber-700' : 'text-emerald-600')}>
+                    {sMissing ? `${sMissing} missing` : 'Complete'}
+                  </span>
+                </div>
+                <div className="grid gap-x-6 gap-y-3 sm:grid-cols-2">
+                  {s.fields.map((k) => (
+                    <FieldInput
+                      key={k}
+                      spec={FIELD_SPECS[k]}
+                      field={profile[k]}
+                      onChange={(v) => setField(k, v)}
+                      highlight={highlight.has(k)}
+                      warning={k === 'project_headcount' ? headcountWarning : null}
+                      className={WIDE.includes(k) ? 'sm:col-span-2' : undefined}
+                    />
+                  ))}
+                </div>
+              </Card>
+            )
+          })}
+
+          <Card className="p-5 sm:p-6">
+            <h2 className="flex items-center gap-2 text-[15px] font-semibold text-zinc-900">
+              <span className="grid size-5 place-items-center rounded-md bg-zinc-100 text-[11px] font-semibold text-zinc-500">4</span>
+              Claim settings
+            </h2>
+            <div className="mt-4 grid gap-x-6 gap-y-5 sm:grid-cols-2">
+              <div>
+                <div className="mb-1.5 text-[13px] font-medium text-zinc-800">Claim year</div>
+                <Segmented
+                  ariaLabel="Claim year"
+                  className="w-full"
+                  value={profile.claim_year}
+                  onChange={(v) => onProfileChange((p) => ({ ...p, claim_year: v }))}
+                  options={[
+                    { value: 'current', label: 'Current year' },
+                    { value: 'past', label: 'One of the previous 4 years' },
+                  ]}
+                />
+                {profile.claim_year === 'past' && (
+                  <p className="mt-1.5 text-xs leading-relaxed text-zinc-500">
+                    The current rules are assumed for past years; a note is added to the draft.
+                  </p>
+                )}
+              </div>
+              <div>
+                <div className="mb-1.5 flex items-center gap-1.5 text-[13px] font-medium text-zinc-800">
+                  <Languages className="size-3.5 text-zinc-400" /> Draft language
+                </div>
+                <Segmented
+                  ariaLabel="Draft language"
+                  className="w-full"
+                  value={language}
+                  onChange={onLanguageChange}
+                  options={[
+                    { value: 'en', label: 'English' },
+                    { value: 'de', label: 'Deutsch' },
+                  ]}
+                />
+              </div>
+            </div>
+          </Card>
+
+          <div className="flex flex-col items-start gap-3 rounded-xl border border-dashed border-zinc-300 p-5 sm:flex-row sm:items-center">
+            <div className="min-w-0 flex-1">
+              <div className="text-sm font-medium text-zinc-900">Ready to draft?</div>
+              <p className="mt-0.5 text-[13px] text-zinc-500">
+                {noDescription
+                  ? 'A project description is required — the AI frames your facts but never invents the project.'
+                  : missing.length
+                    ? `${missing.length} field${missing.length === 1 ? ' is' : 's are'} still missing. You can generate anyway; gaps are flagged in the draft.`
+                    : 'All inputs are complete. The draft takes a few seconds to generate.'}
+              </p>
+            </div>
+            {generateButton}
+          </div>
+        </div>
+
+        <aside className="lg:sticky lg:top-[8.5rem] lg:max-h-[calc(100vh-9.5rem)] lg:self-start lg:overflow-y-auto lg:rounded-xl">
+          <CalcPanel calc={calc} loading={calcLoading} error={calcError} />
+        </aside>
+      </div>
+
+      <Modal
+        open={fillOpen}
+        onOpenChange={(o) => busy !== 'extract' && setFillOpen(o)}
+        title="Fill missing fields from another document"
+        description={`Only the ${missing.length} missing field${missing.length === 1 ? '' : 's'} will be filled. Values you already have are never overwritten.`}
+        className="max-w-xl"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setFillOpen(false)} disabled={busy === 'extract'}>
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              onClick={runFill}
+              loading={busy === 'extract'}
+              disabled={!fillFiles.length && !fillText.trim()}
+              icon={<ArrowRight className="size-4" />}
+            >
+              {busy === 'extract' ? 'Extracting…' : 'Fill missing fields'}
+            </Button>
+          </>
+        }
+      >
+        <UploadZone
+          compact
+          files={fillFiles}
+          onFilesChange={setFillFiles}
+          text={fillText}
+          onTextChange={setFillText}
+          disabled={busy === 'extract'}
+        />
+      </Modal>
+    </div>
+  )
+}
