@@ -14,12 +14,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date
 
+from .claim_year import check_claim_year, claim_year_window
 from .models import (
     COST_FIELDS,
     FIELD_SPECS,
     CompanyProfile,
     CostCalculation,
-    ClaimYearStatus,
     CostScenario,
     Eligibility,
     EligibilityVerdict,
@@ -37,41 +37,6 @@ SME_MAX_EMPLOYEES_EXCLUSIVE = 250
 SME_MAX_REVENUE = 50_000_000.0
 
 SME_FIELDS = ("employees", "annual_revenue_eur")
-
-FZULG_FIRST_YEAR = 2020  # the FZulG applies to R&D costs incurred from 1 January 2020
-RETROACTIVE_YEARS = 4  # a claim can go back up to four years
-
-
-def claim_year_window(today: date | None = None) -> tuple[int, int]:
-    """Oldest and newest year that can currently be claimed."""
-    current = (today or date.today()).year
-    return max(FZULG_FIRST_YEAR, current - RETROACTIVE_YEARS), current
-
-
-def check_claim_year(year: int | None, today: date | None = None) -> tuple[ClaimYearStatus, str | None]:
-    """Classify the claim year. ``out_of_window`` years cannot be claimed and block drafting."""
-    lo, hi = claim_year_window(today)
-    if year is None:
-        return "missing", "No claim year given; the window for a claim is currently " + f"{lo}-{hi}."
-    if year < FZULG_FIRST_YEAR:
-        return "out_of_window", f"{year} cannot be claimed: the FZulG only covers R&D costs from {FZULG_FIRST_YEAR}."
-    if year < lo:
-        return "out_of_window", (
-            f"{year} is more than {RETROACTIVE_YEARS} years back and can no longer be claimed "
-            f"(claimable years: {lo}-{hi})."
-        )
-    if year > hi:
-        return "future", (
-            f"{year} is a future year. The BSFZ can certify the project in advance, but the credit can "
-            "only be claimed with the tax return after that year has ended."
-        )
-    if year < hi:
-        return "past", (
-            f"Retroactive claim for {year}. This draft applies the current rules (70% contractor share, "
-            "EUR 12M cap, 25%/35% rates); verify the figures that applied in that year."
-        )
-    return "ok", None
-
 
 def _num(profile: CompanyProfile, key: str, *, include_estimates: bool) -> float | None:
     v = profile.value(key)
@@ -180,6 +145,7 @@ def calculate(profile: CompanyProfile, today: date | None = None) -> CostCalcula
     if f.eligible == 0:
         warnings.append("Eligible costs are zero — no tax credit can be computed.")
 
+    today = today or date.today()
     year = profile.value("claim_year")
     year_status, year_message = check_claim_year(int(year) if year is not None else None, today)
     year_lo, year_hi = claim_year_window(today)

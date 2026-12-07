@@ -13,10 +13,12 @@ from __future__ import annotations
 import math
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Literal
+from typing import Any, Literal
 from uuid import uuid4
 
 from pydantic import BaseModel, Field, model_validator
+
+from .claim_year import ClaimYearStatus, claim_year_window
 
 # ---------------------------------------------------------------------------
 # Enums / literals
@@ -32,7 +34,6 @@ class Source(str, Enum):
 
 
 Language = Literal["en", "de"]
-ClaimYearStatus = Literal["ok", "past", "future", "out_of_window", "missing"]
 Confidence = Literal["strong", "needs_review", "weak"]
 TriState = Literal["yes", "no", "unsure"]
 EligibilityVerdict = Literal["eligible", "not_eligible", "unsure"]
@@ -43,8 +44,11 @@ SmeStatus = Literal["sme", "not_sme", "unknown"]
 # ---------------------------------------------------------------------------
 
 
+FieldPrimitive = str | int | float | bool | None
+
+
 class FieldValue(BaseModel):
-    value: str | int | float | bool | None = None
+    value: FieldPrimitive = None
     source: Source | None = None
     estimate_note: str | None = None
     # Verbatim quote from the source document that states the value (extracted values only).
@@ -91,7 +95,7 @@ class CompanyProfile(BaseModel):
 
     @model_validator(mode="before")
     @classmethod
-    def _upgrade_legacy_claim_year(cls, data):
+    def _upgrade_legacy_claim_year(cls, data: Any) -> Any:
         """Drafts stored by earlier versions have claim_year "current" | "past" instead of a year."""
         if isinstance(data, dict) and data.get("claim_year") in ("current", "past"):
             data = dict(data)
@@ -103,7 +107,7 @@ class CompanyProfile(BaseModel):
     def field(self, key: str) -> FieldValue:
         return getattr(self, key)
 
-    def value(self, key: str):
+    def value(self, key: str) -> FieldPrimitive:
         f = self.field(key)
         return None if f.missing else f.value
 
@@ -199,8 +203,8 @@ class CostCalculation(BaseModel):
     # Years before claim_year_min block drafting. Years after claim_year_max get a planning note.
     claim_year_status: ClaimYearStatus = "missing"
     claim_year_message: str | None = None
-    claim_year_min: int = 2020
-    claim_year_max: int = 2026
+    claim_year_min: int = Field(default_factory=lambda: claim_year_window()[0])
+    claim_year_max: int = Field(default_factory=lambda: claim_year_window()[1])
 
 
 # ---------------------------------------------------------------------------

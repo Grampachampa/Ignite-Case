@@ -18,7 +18,7 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK, WD_TAB_ALIGNMENT
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Mm, Pt, RGBColor, Twips
-from docx.table import Table, _Cell
+from docx.table import Table, _Cell, _Row
 from docx.text.paragraph import Paragraph
 from docx.text.run import Run
 
@@ -192,7 +192,7 @@ def _set_widths(table: Table, widths_mm: list[float]) -> None:
             cell.width = Mm(w)
 
 
-def _row_flags(row, *, header: bool = False, cant_split: bool = True) -> None:
+def _row_flags(row: _Row, *, header: bool = False, cant_split: bool = True) -> None:
     tr_pr = row._tr.get_or_add_trPr()
     if cant_split:
         tr_pr.append(_el("w:cantSplit"))
@@ -200,7 +200,7 @@ def _row_flags(row, *, header: bool = False, cant_split: bool = True) -> None:
         tr_pr.append(_el("w:tblHeader"))
 
 
-def _cell_par(cell: _Cell, *, align=None, first: bool = True) -> Paragraph:
+def _cell_par(cell: _Cell, *, align: WD_ALIGN_PARAGRAPH | None = None, first: bool = True) -> Paragraph:
     par = cell.paragraphs[0] if first else cell.add_paragraph()
     _fmt(par, 0, 0, 1.15)
     if align is not None:
@@ -208,13 +208,22 @@ def _cell_par(cell: _Cell, *, align=None, first: bool = True) -> Paragraph:
     return par
 
 
-def _cell_text(cell: _Cell, text: str, *, bold=False, color=None, size=9, align=None, font=SANS) -> Paragraph:
+def _cell_text(
+    cell: _Cell,
+    text: str,
+    *,
+    bold: bool = False,
+    color: RGBColor | None = None,
+    size: float = 9,
+    align: WD_ALIGN_PARAGRAPH | None = None,
+    font: str = SANS,
+) -> Paragraph:
     par = _cell_par(cell, align=align)
     _run(par, text, bold=bold, color=color, size=size, font=font)
     return par
 
 
-def _cell_blocks(cell: _Cell, blocks: list[dict[str, Any]], *, size: float = 9, color=None) -> None:
+def _cell_blocks(cell: _Cell, blocks: list[dict[str, Any]], *, size: float = 9, color: RGBColor | None = None) -> None:
     first = True
     for b in blocks:
         lines = [f"• {it}" for it in b["items"]] if b["type"] == "ul" else ["\n".join(b["lines"])]
@@ -230,7 +239,7 @@ def _cell_blocks(cell: _Cell, blocks: list[dict[str, Any]], *, size: float = 9, 
                     r.add_break()
 
 
-def _header_row(table: Table, headers: list[str], *, right: set[int] = frozenset()) -> None:
+def _header_row(table: Table, headers: list[str], *, right: frozenset[int] | set[int] = frozenset()) -> None:
     row = table.rows[0]
     _row_flags(row, header=True)
     for i, (cell, text) in enumerate(zip(row.cells, headers)):
@@ -240,7 +249,7 @@ def _header_row(table: Table, headers: list[str], *, right: set[int] = frozenset
         _cell_border(cell, "bottom", sz=6, color=HEX_RULE_STRONG)
 
 
-def _new_table(doc: DocxDocument, headers: list[str] | None, widths: list[float], *, right: set[int] = frozenset()) -> Table:
+def _new_table(doc: DocxDocument, headers: list[str] | None, widths: list[float], *, right: frozenset[int] | set[int] = frozenset()) -> Table:
     table = doc.add_table(rows=1 if headers else 0, cols=len(widths))
     table.alignment = WD_TABLE_ALIGNMENT.LEFT
     _table_borders(table)
@@ -261,7 +270,7 @@ def _keep_together(table: Table) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _style(doc: DocxDocument, name: str, *, font: str, size: float, color=INK, bold: bool | None = None,
+def _style(doc: DocxDocument, name: str, *, font: str, size: float, color: RGBColor = INK, bold: bool | None = None,
            before: float = 0, after: float = 0, line: float | None = None, keep_next: bool = False) -> None:
     st = doc.styles[name]
     st.font.size = Pt(size)

@@ -4,7 +4,7 @@ import json
 import logging
 from functools import lru_cache
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Callable, Literal, TypeVar
 
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
@@ -13,7 +13,7 @@ from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 
-from . import service
+from . import intake, service
 from .calc import calculate
 from .llm import LLMClient, LLMError, SourceDocument, create_llm, llm_mode
 from .models import (
@@ -71,7 +71,10 @@ async def _read_documents(files: list[UploadFile]) -> list[SourceDocument]:
     return docs
 
 
-def _llm_errors(fn):
+T = TypeVar("T")
+
+
+def _llm_errors(fn: Callable[[], T]) -> T:
     try:
         return fn()
     except LLMError as e:
@@ -79,7 +82,7 @@ def _llm_errors(fn):
 
 
 @app.get("/api/health")
-def health() -> dict:
+def health() -> dict[str, str]:
     return {"status": "ok", "llm_mode": llm_mode()}
 
 
@@ -101,12 +104,12 @@ async def extract(
             known = CompanyProfile.model_validate(json.loads(profile))
         except (json.JSONDecodeError, ValidationError) as e:
             raise HTTPException(422, f"Invalid profile: {e}") from e
-    return await run_in_threadpool(_llm_errors, lambda: service.extract(llm, docs, text, known))
+    return await run_in_threadpool(_llm_errors, lambda: intake.extract(llm, docs, text, known))
 
 
 @app.post("/api/estimate")
 def estimate(req: ProfileRequest, llm: LLM) -> ExtractResponse:
-    return _llm_errors(lambda: service.estimate(llm, req.profile))
+    return _llm_errors(lambda: intake.estimate(llm, req.profile))
 
 
 @app.post("/api/calculate")

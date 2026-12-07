@@ -28,7 +28,7 @@ EN: dict[str, str] = {
     # Sections
     "sec_summary": "Project summary",
     "sec_uncertainty": "Statement of technical uncertainty",
-    "sec_activities": "Qualifying R&D activities",
+    "sec_activities": "Proposed R&D activities",
     "sec_costs": "Eligible costs and indicative tax credit",
     "sec_assessment": "Assessment",
     "sec_what_would_change": "What could change the assessment",
@@ -83,7 +83,7 @@ EN: dict[str, str] = {
     "sme_missing": "SME status unknown — missing: {fields}.",
     # Review appendix
     "appendix_title": "Internal review — not part of the application",
-    "sub_eligibility": "Eligibility assessment",
+    "sub_eligibility": "Preliminary eligibility assessment",
     "sub_notes": "Consultant notes",
     "sub_inputs": "Input data",
     "verdict": "Preliminary verdict",

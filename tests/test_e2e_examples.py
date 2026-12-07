@@ -19,7 +19,7 @@ import pytest
 from dotenv import load_dotenv
 from fastapi.testclient import TestClient
 
-from fzulg import calc
+from fzulg import calc, claim_year
 from fzulg.api import app, get_llm
 
 pytestmark = pytest.mark.live
@@ -51,6 +51,7 @@ def client():
         # Keep the brief's 2026 enquiry claimable when the suite runs in later years.
         with pytest.MonkeyPatch.context() as patch, TestClient(app) as client:
             patch.setattr(calc, "date", BriefDate)
+            patch.setattr(claim_year, "date", BriefDate)
             yield client
     finally:
         app.dependency_overrides.pop(get_llm)
@@ -118,6 +119,7 @@ def test_sample_enquiry_end_to_end(client):
     assert activities and all(item["maps_to"].strip() for item in activities)
     uncertainty = draft["technical_uncertainty"]["content"].lower()
     assert all(term in uncertainty for term in ("bearing", "pump", "noise"))
+    assert "impulse-like" not in uncertainty and "broadband" not in uncertainty, uncertainty
     assert draft["calculation"]["tax_credit"] == pytest.approx(117_250)
     _export_all(client, draft)
 
