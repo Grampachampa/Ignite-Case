@@ -1,6 +1,6 @@
-{#- BSFZ draft document. Context comes from fzulg.render.context.build_context. Autoescape is on. -#}
-{%- macro blocks(items, empty=None) -%}
-  {%- if not items and empty %}<p class="empty">{{ empty }}</p>{% endif -%}
+{#- Draft document (claim draft or assessment memo, review or clean copy).
+    Context: fzulg.render.context.build_context. Autoescape is on. See docs/DOCUMENT_DESIGN.md. -#}
+{%- macro blocks(items) -%}
   {%- for b in items -%}
     {%- if b.type == "ul" -%}
       <ul>{% for it in b["items"] %}<li>{{ it }}</li>{% endfor %}</ul>
@@ -9,280 +9,273 @@
     {%- endif -%}
   {%- endfor -%}
 {%- endmacro -%}
-{%- macro heading(num, title, badge=None) -%}
-  <div class="sec-head">
-    <h2><span class="num">{{ num }}</span>{{ title }}</h2>
-    {%- if badge %}
-    <span class="badge badge-{{ badge.level }}" title="{{ L.confidence }}"><span class="dot"></span>{{ L.confidence }}: {{ badge.label }}</span>
-    {%- endif %}
-  </div>
-  {%- if badge and badge.reason %}<p class="conf-reason">{{ badge.reason }}</p>{% endif -%}
+{%- macro margin_note(note) -%}
+  <aside class="note note-{{ note.level }}">
+    <p class="note-level"><span class="dot" aria-hidden="true"></span>{{ note.label }}</p>
+    {%- if note.reason %}<p>{{ note.reason }}</p>{% endif %}
+    {%- for r in note.remarks %}<p class="note-remark">{{ r }}</p>{% endfor %}
+  </aside>
 {%- endmacro -%}
 <!doctype html>
 <html lang="{{ lang }}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{ L.doc_title }} — {{ company }}</title>
+<title>{{ title }} — {{ company }}</title>
 <style>
   :root {
-    --ink: #1d2330;
-    --ink-2: #4a5263;
-    --ink-3: #7a8293;
-    --rule: #dde1e8;
-    --soft: #f4f6f9;
-    --accent: #1f4f82;
-    --accent-soft: #e8eff8;
-    --green: #1e7a46; --green-bg: #e3f4ea;
-    --amber: #9a6200; --amber-bg: #fdf1dc;
-    --red: #b3261e;   --red-bg: #fbe6e4;
+    --ink: #1b1f27;
+    --ink-2: #474e5c;
+    --ink-3: #737a87;
+    --rule: #d3d7de;
+    --rule-strong: #8a909b;
+    --strong: #23784a;
+    --needs_review: #a5650a;
+    --weak: #b3322a;
+    --serif: Cambria, Georgia, "Times New Roman", serif;
+    --sans: "Segoe UI", Calibri, "Helvetica Neue", Arial, sans-serif;
+    --note-w: 44mm;
+    --gutter: 8mm;
   }
-  @page { size: A4; }
   * { box-sizing: border-box; }
   html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   body {
-    margin: 0;
-    background: #fff;
-    color: var(--ink);
-    font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
-    font-size: 10pt;
-    line-height: 1.5;
+    margin: 0; background: #fff; color: var(--ink);
+    font-family: var(--serif); font-size: 10.5pt; line-height: 1.45;
+    font-kerning: normal; text-rendering: optimizeLegibility;
   }
-  .page { max-width: 180mm; margin: 0 auto; }
-  @media screen { .page { padding: 24px 16px 48px; } }
-
-  /* Header */
-  header.doc-head { border-bottom: 3px solid var(--accent); padding-bottom: 10pt; margin-bottom: 12pt; }
-  .eyebrow { color: var(--accent); font-size: 8.5pt; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; margin: 0; }
-  h1 { font-size: 21pt; line-height: 1.2; margin: 2pt 0 10pt; font-weight: 700; }
-  dl.meta { display: grid; grid-template-columns: max-content 1fr; gap: 2pt 14pt; margin: 0; font-size: 9.5pt; }
-  dl.meta dt { color: var(--ink-3); }
-  dl.meta dd { margin: 0; font-weight: 600; }
-  .disclaimer {
-    border: 1px solid #e3b95f; background: var(--amber-bg); border-left: 4px solid var(--amber);
-    border-radius: 3px; padding: 7pt 10pt; margin: 0 0 6pt; font-size: 9pt; break-inside: avoid;
+  .page { margin: 0 auto; }
+  .mode-review .page { max-width: 174mm; }
+  .mode-clean .page { max-width: 150mm; }
+  @media screen {
+    body { background: #f3f3f1; }
+    .page { background: #fff; padding: 20mm 18mm 14mm; margin: 24px auto; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+    .mode-review .page { max-width: 210mm; }
+    .mode-clean .page { max-width: 210mm; padding-left: 30mm; padding-right: 30mm; }
   }
-  .disclaimer strong { display: block; color: var(--amber); font-size: 9.5pt; margin-bottom: 1pt; }
-  .review-hint { color: var(--ink-3); font-size: 8.5pt; margin: 0 0 4pt; }
 
-  /* Sections */
-  section { margin-top: 16pt; }
-  .sec-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10pt;
-              border-bottom: 1px solid var(--rule); padding-bottom: 3pt; break-after: avoid; }
-  h2 { font-size: 13pt; margin: 0; color: var(--accent); font-weight: 650; line-height: 1.3; }
-  h2 .num { color: var(--ink-3); font-weight: 500; margin-right: 6pt; }
-  h3 { font-size: 10pt; margin: 10pt 0 3pt; color: var(--ink); break-after: avoid; }
-  .conf-reason { margin: 3pt 0 6pt; color: var(--ink-3); font-size: 8.5pt; font-style: italic; }
-  p { margin: 5pt 0; orphans: 3; widows: 3; }
-  ul { margin: 4pt 0; padding-left: 16pt; }
-  li { margin: 1.5pt 0; }
+  /* ---------- Header ---------- */
+  .doc-head { margin: 0 0 22pt; }
+  .eyebrow { font-family: var(--sans); font-size: 7.5pt; font-weight: 600; letter-spacing: .09em;
+             text-transform: uppercase; color: var(--ink-3); margin: 0 0 5pt; }
+  h1 { font-family: var(--sans); font-size: 19pt; line-height: 1.22; font-weight: 600;
+       letter-spacing: -.005em; margin: 0 0 7pt; color: var(--ink); text-wrap: balance; }
+  .mode-review h1 { max-width: calc(100% - var(--note-w) - var(--gutter)); }
+  .meta { font-family: var(--sans); font-size: 8.5pt; color: var(--ink-3); margin: 0; }
+  .meta .sep { padding: 0 .45em; color: var(--rule-strong); }
+  .callout { margin: 12pt 0 0; padding: 4pt 0 4pt 9pt; border-left: 2pt solid var(--needs_review);
+             font-family: var(--sans); font-size: 9pt; line-height: 1.4; color: var(--ink-2);
+             max-width: calc(100% - var(--note-w) - var(--gutter)); }
+  .callout strong { color: var(--needs_review); font-weight: 600; }
+
+  /* ---------- Sections ---------- */
+  .sec { margin-top: 20pt; padding-top: 12pt; border-top: .5pt solid var(--rule); }
+  .sec.first { margin-top: 0; padding-top: 0; border-top: 0; }
+  #costs { break-inside: avoid; page-break-inside: avoid; }
+  .mode-review .sec { display: grid; grid-template-columns: minmax(0, 1fr) var(--note-w); column-gap: var(--gutter); align-items: start; }
+  .sec-main { min-width: 0; }
+  h2 { font-family: var(--sans); font-size: 12.5pt; font-weight: 600; line-height: 1.3;
+       margin: 0 0 6pt; color: var(--ink); break-after: avoid; page-break-after: avoid;
+       padding-left: 1.6em; text-indent: -1.6em; }
+  h2 .num { display: inline-block; width: 1.6em; text-indent: 0; color: var(--ink-3); font-weight: 600; }
+  p { margin: 0 0 6pt; orphans: 3; widows: 3; hyphens: auto; }
+  .sec-main > p:last-child, .sec-main > ul:last-child { margin-bottom: 0; }
+  ul { margin: 0 0 6pt; padding-left: 1.15em; }
+  li { margin: 0 0 2.5pt; padding-left: .15em; }
+  li::marker { color: var(--ink-3); }
   .empty { color: var(--ink-3); font-style: italic; }
-  .project-title { font-size: 12.5pt; font-weight: 650; margin: 8pt 0 4pt; }
-  .project-title .lbl { display: block; font-size: 8pt; font-weight: 600; color: var(--ink-3);
-                        text-transform: uppercase; letter-spacing: .06em; }
 
-  /* Badges */
-  .badge { display: inline-flex; align-items: center; gap: 4pt; white-space: nowrap; flex-shrink: 0;
-           font-size: 8pt; font-weight: 600; padding: 1.5pt 7pt; border-radius: 99px; border: 1px solid; }
-  .badge .dot { width: 6pt; height: 6pt; border-radius: 50%; background: currentColor; }
-  .badge-strong { color: var(--green); background: var(--green-bg); border-color: #a9d8bb; }
-  .badge-needs_review { color: var(--amber); background: var(--amber-bg); border-color: #ecc98a; }
-  .badge-weak { color: var(--red); background: var(--red-bg); border-color: #efb3ae; }
+  /* ---------- Margin notes (review copy) ---------- */
+  .note { font-family: var(--sans); font-size: 8pt; line-height: 1.38; color: var(--ink-3);
+          padding-top: 2.5pt; break-inside: avoid; }
+  .note p { margin: 0 0 3pt; hyphens: manual; }
+  .note .note-level { font-weight: 600; letter-spacing: .01em; margin-bottom: 1.5pt; }
+  .note .dot { display: inline-block; width: 5.5pt; height: 5.5pt; border-radius: 50%;
+               margin-right: 4pt; vertical-align: .3pt; background: currentColor; }
+  .note-strong .note-level { color: var(--strong); }
+  .note-needs_review .note-level { color: var(--needs_review); }
+  .note-weak .note-level { color: var(--weak); }
+  .note .note-remark { color: var(--ink-2); padding-top: 3pt; border-top: .5pt solid var(--rule); margin-top: 4pt; }
+  .note .note-remark + .note-remark { border-top: 0; padding-top: 0; margin-top: 0; }
 
-  /* Tables */
-  table { width: 100%; border-collapse: collapse; margin: 6pt 0; font-size: 9pt; }
+  /* ---------- Tables ---------- */
+  table { width: 100%; border-collapse: collapse; margin: 2pt 0 0; font-family: var(--sans);
+          font-size: 8.75pt; line-height: 1.38; font-variant-numeric: tabular-nums lining-nums; }
   thead { display: table-header-group; }
-  tr { break-inside: avoid; }
-  th { text-align: left; background: var(--soft); color: var(--ink-2); font-weight: 600;
-       border-bottom: 1.5px solid var(--ink-3); padding: 4pt 6pt; font-size: 8.5pt; }
-  td { border-bottom: 1px solid var(--rule); padding: 4pt 6pt; vertical-align: top; }
-  td p { margin: 0 0 3pt; } td p:last-child { margin-bottom: 0; }
+  tr { break-inside: avoid; page-break-inside: avoid; }
+  th { text-align: left; font-size: 7.75pt; font-weight: 600; color: var(--ink-2); letter-spacing: .02em;
+       padding: 0 8pt 3.5pt 0; border-bottom: .75pt solid var(--rule-strong); vertical-align: bottom; }
+  td { padding: 4.5pt 8pt 4.5pt 0; border-bottom: .5pt solid var(--rule); vertical-align: top; }
+  th:last-child, td:last-child { padding-right: 0; }
+  td p { margin: 0 0 3pt; hyphens: manual; } td p:last-child { margin-bottom: 0; }
   td ul { margin: 0; }
-  .activities td:first-child { font-weight: 600; width: 24%; }
-  .activities td:last-child { width: 26%; color: var(--ink-2); }
+  .num-col { text-align: right; white-space: nowrap; }
 
-  table.calc { width: 100%; }
-  .keep { break-inside: avoid; }
-  table.calc td.amt, table.calc th.amt { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
-  table.calc tr.muted td { color: var(--ink-3); }
-  table.calc tr.subtotal td { border-top: 1px solid var(--ink-3); }
-  table.calc tr.total td { font-weight: 700; border-top: 1.5px solid var(--ink); }
-  table.calc tr.result td { font-weight: 700; background: var(--accent-soft); color: var(--accent); font-size: 10pt; }
-  table.calc tr.flag td.amt { color: var(--amber); font-weight: 600; }
-  .formula { font-size: 8.5pt; color: var(--ink-2); background: var(--soft); border-radius: 3px; padding: 5pt 8pt; margin: 6pt 0; }
-  .formula b { color: var(--ink); }
+  table.activities td { font-size: 8.75pt; }
+  table.activities .c-act { width: 27%; font-weight: 600; color: var(--ink); }
+  table.activities .c-map { width: 25%; color: var(--ink-2); }
 
-  .callout { border-radius: 3px; padding: 6pt 10pt; margin: 6pt 0; font-size: 9pt; break-inside: avoid; border-left: 4px solid; }
-  .callout strong { display: block; margin-bottom: 1pt; }
-  .callout ul { margin: 2pt 0 0; }
-  .callout p { margin: 0; }
-  .callout-warn { background: var(--red-bg); border-color: var(--red); }
-  .callout-warn strong { color: var(--red); }
-  .callout-caution { background: var(--amber-bg); border-color: var(--amber); }
-  .callout-caution strong { color: var(--amber); }
-  .callout-info { background: var(--soft); border-color: var(--ink-3); }
+  .costs-block { break-inside: avoid; page-break-inside: avoid; }
+  table.calc td { padding-top: 3.5pt; padding-bottom: 3.5pt; }
+  table.calc tr.subtotal td { border-top: .5pt solid var(--rule-strong); }
+  table.calc tr.total td { font-weight: 600; border-top: .75pt solid var(--ink); }
+  table.calc tr.result td { font-weight: 700; border-top: .75pt solid var(--ink); }
+  table.calc tr.result2 td { font-weight: 700; }
+  table.calc tr:last-child td { border-bottom: .75pt solid var(--ink); }
+  .footnotes { margin: 5pt 0 0; font-family: var(--sans); font-size: 7.75pt; line-height: 1.4; color: var(--ink-3); }
+  .footnotes p { margin: 0 0 2pt; hyphens: manual; }
 
-  /* Eligibility */
-  .hint { color: var(--ink-3); font-size: 8.5pt; font-style: italic; margin: 4pt 0 6pt; }
-  .verdict { display: inline-block; font-weight: 700; font-size: 11pt; padding: 3pt 10pt; border-radius: 3px; border: 1px solid; }
-  .verdict-eligible { color: var(--green); background: var(--green-bg); border-color: #a9d8bb; }
-  .verdict-not_eligible { color: var(--red); background: var(--red-bg); border-color: #efb3ae; }
-  .verdict-unsure { color: var(--amber); background: var(--amber-bg); border-color: #ecc98a; }
-  table.kv th { width: 40%; background: none; border-bottom: 1px solid var(--rule); color: var(--ink-2); font-weight: 500; font-size: 9pt; }
-  .tri { font-weight: 600; }
-  .tri-yes { color: var(--green); } .tri-no { color: var(--red); } .tri-unsure { color: var(--amber); }
+  /* ---------- Review appendix ---------- */
+  .appendix { break-before: page; page-break-before: always; }
+  @media screen { .appendix { margin-top: 36pt; } }
+  .appendix-title { font-family: var(--sans); font-size: 7.5pt; font-weight: 600; letter-spacing: .09em;
+                    text-transform: uppercase; color: var(--ink-3); margin: 0 0 14pt; padding-bottom: 6pt;
+                    border-bottom: .75pt solid var(--rule-strong); }
+  h3 { font-family: var(--sans); font-size: 10.5pt; font-weight: 600; margin: 18pt 0 6pt; color: var(--ink);
+       break-after: avoid; page-break-after: avoid; }
+  .appendix-title + h3 { margin-top: 0; }
+  .appendix p, .appendix li { font-size: 9.5pt; }
+  table.kv { margin-bottom: 8pt; }
+  table.kv td { font-size: 8.75pt; }
+  table.kv td:first-child { width: 42%; color: var(--ink-2); }
+  .lvl { font-weight: 600; }
+  .lvl .dot { display: inline-block; width: 5.5pt; height: 5.5pt; border-radius: 50%; margin-right: 4pt;
+              vertical-align: .3pt; background: currentColor; }
+  .lvl-strong { color: var(--strong); } .lvl-needs_review { color: var(--needs_review); } .lvl-weak { color: var(--weak); }
+  ul.notes { list-style: none; padding: 0; margin: 0; font-family: var(--serif); }
+  ul.notes li { display: grid; grid-template-columns: 17mm minmax(0, 1fr); column-gap: 3mm; padding: 4pt 0;
+                margin: 0; border-bottom: .5pt solid var(--rule); break-inside: avoid; line-height: 1.4; }
+  ul.notes li:first-child { border-top: .75pt solid var(--rule-strong); }
+  .tag { font-family: var(--sans); font-size: 7pt; font-weight: 600; letter-spacing: .06em; text-transform: uppercase;
+         color: var(--ink-3); padding-top: 2pt; }
+  li.warning .tag { color: var(--needs_review); }
+  .origin { font-family: var(--sans); font-size: 7.5pt; color: var(--ink-3); white-space: nowrap; }
+  table.inputs .c-field { width: 30%; color: var(--ink-2); }
+  table.inputs .c-src { width: 15%; white-space: nowrap; }
+  .src { font-size: 7.75pt; font-weight: 600; color: var(--ink-3); }
+  .src-estimated { color: var(--needs_review); } .src-missing { color: var(--weak); }
+  tr.row-missing .c-val { color: var(--weak); }
+  .est-note { margin-top: 2pt; font-size: 7.75pt; color: var(--ink-3); font-style: italic; }
 
-  /* Notes */
-  ul.notes { list-style: none; padding: 0; margin: 6pt 0; }
-  ul.notes li { padding: 4pt 8pt; margin: 0 0 4pt; border-left: 3px solid var(--rule); background: var(--soft);
-                border-radius: 0 3px 3px 0; break-inside: avoid; font-size: 9pt; }
-  ul.notes li.warning { border-left-color: var(--amber); background: var(--amber-bg); }
-  .tag { display: inline-block; font-size: 7pt; font-weight: 700; letter-spacing: .05em; text-transform: uppercase;
-         color: var(--ink-3); margin-right: 5pt; }
-  li.warning .tag.sev { color: var(--amber); }
+  /* ---------- Screen-only footer (the PDF gets a running footer instead) ---------- */
+  .screen-footer { font-family: var(--sans); font-size: 8pt; color: var(--ink-3); margin-top: 28pt;
+                   padding-top: 6pt; border-top: .5pt solid var(--rule); }
+  @media print { .screen-footer { display: none; } }
 
-  /* Appendix */
-  section.appendix { break-before: page; }
-  @media screen { section.appendix { margin-top: 32pt; } }
-  table.input td:first-child { width: 26%; color: var(--ink-2); }
-  table.input td:nth-child(3) { width: 17%; white-space: nowrap; }
-  .src { font-size: 8pt; font-weight: 600; }
-  .src-user { color: var(--ink-2); } .src-extracted { color: var(--accent); }
-  .src-estimated { color: var(--amber); } .src-missing { color: var(--red); }
-  tr.row-missing td:nth-child(2) { color: var(--red); }
+  /* Narrow screens: margin notes collapse under the heading. */
+  @media screen and (max-width: 820px) {
+    .page { padding: 24px 16px; margin: 0; box-shadow: none; }
+    .mode-review .sec { display: flex; flex-direction: column; }
+    .mode-review .sec-main { display: contents; }
+    .mode-review .sec-main > * { order: 2; }
+    .mode-review .sec-main > h2 { order: 0; }
+    .mode-review h1, .callout { max-width: none; }
+    .note { order: 1; margin: -2pt 0 8pt; }
+    .note p { display: inline; margin-right: .5em; }
+    .note .note-remark { border: 0; padding: 0; margin: 0 .5em 0 0; }
+  }
 </style>
 </head>
-<body>
+<body class="mode-{{ mode }} kind-{{ kind }}">
 <div class="page">
 
 <header class="doc-head">
-  <p class="eyebrow">{{ L.doc_subtitle }}</p>
-  <h1>{{ L.doc_title }}</h1>
-  <dl class="meta">
-    <dt>{{ L.company }}</dt><dd>{{ company }}</dd>
-    <dt>{{ L.claim_year }}</dt><dd>{{ claim_year }}</dd>
-    <dt>{{ L.generated }}</dt><dd>{{ generated }}</dd>
-  </dl>
+  <p class="eyebrow">{{ eyebrow }}</p>
+  <h1>{{ title }}</h1>
+  <p class="meta">{% for m in meta %}{% if not loop.first %}<span class="sep">·</span>{% endif %}{{ m }}{% endfor %}</p>
+  {%- if rd_unsure %}
+  <p class="callout" role="note"><strong>{{ L.rd_unsure_title }}</strong> — {{ L.rd_unsure_text }}</p>
+  {%- endif %}
 </header>
-<div class="disclaimer" role="note">
-  <strong>{{ L.disclaimer_title }}</strong>
-  {{ L.disclaimer }}
-</div>
-<p class="review-hint">{{ L.review_hint }}</p>
 
-<section id="summary">
-  {{ heading(1, L.sec_summary, summary.badge) }}
-  <p class="project-title"><span class="lbl">{{ L.project_title }}</span>{{ project_title }}</p>
-  {{ blocks(summary.blocks, L.no_content) }}
-</section>
-
-<section id="uncertainty">
-  {{ heading(2, L.sec_uncertainty, uncertainty.badge) }}
-  {{ blocks(uncertainty.blocks, L.no_content) }}
-</section>
-
-<section id="activities">
-  {{ heading(3, L.sec_activities, activities.badge) }}
-  {%- if activities["items"] %}
-  <table class="activities">
-    <thead><tr><th>{{ L.col_activity }}</th><th>{{ L.col_description }}</th><th>{{ L.col_maps_to }}</th></tr></thead>
-    <tbody>
-    {%- for a in activities["items"] %}
-      <tr><td>{{ a.activity }}</td><td>{{ blocks(a.description_blocks) }}</td><td>{{ a.maps_to }}</td></tr>
-    {%- endfor %}
-    </tbody>
-  </table>
-  {%- else %}
-  <p class="empty">{{ L.no_activities }}</p>
-  {%- endif %}
-</section>
-
-<section id="costs">
-  <div class="keep">
-  {{ heading(4, L.sec_costs, calc.badge) }}
-  {%- if calc.missing %}
-  <div class="callout callout-warn">
-    <strong>{{ L.missing_title }}</strong>
-    {{ L.missing_intro }}
-    <ul>{% for m in calc.missing %}<li>{{ m }}</li>{% endfor %}</ul>
+<main>
+{%- for s in sections %}
+<section id="{{ s.id }}" class="sec{% if loop.first %} first{% endif %}">
+  <div class="sec-main">
+    <h2><span class="num">{{ s.num }}</span>{{ s.title }}</h2>
+    {%- if s.type == "text" %}
+      {%- if s.blocks %}{{ blocks(s.blocks) }}{% else %}<p class="empty">{{ s.empty }}</p>{% endif %}
+    {%- elif s.type == "bullets" %}
+      {%- if s["items"] %}<ul>{% for it in s["items"] %}<li>{{ it }}</li>{% endfor %}</ul>{% else %}<p class="empty">{{ s.empty }}</p>{% endif %}
+    {%- elif s.type == "activities" %}
+      {%- if s["items"] %}
+      <table class="activities">
+        <thead><tr><th class="c-act">{{ s.cols[0] }}</th><th>{{ s.cols[1] }}</th><th class="c-map">{{ s.cols[2] }}</th></tr></thead>
+        <tbody>
+        {%- for a in s["items"] %}
+          <tr><td class="c-act">{{ a.activity }}</td><td>{{ blocks(a.description_blocks) }}</td><td class="c-map">{{ a.maps_to }}</td></tr>
+        {%- endfor %}
+        </tbody>
+      </table>
+      {%- else %}
+      <p class="empty">{{ s.empty }}</p>
+      {%- endif %}
+    {%- elif s.type == "costs" %}
+      <div class="costs-block">
+      <table class="calc">
+        <thead><tr><th>{{ s.calc.col_item }}</th><th class="num-col">{{ s.calc.col_amount }}</th></tr></thead>
+        <tbody>
+        {%- for r in s.calc.rows %}
+          <tr{% if r.kind %} class="{{ r.kind }}"{% endif %}><td>{{ r.label }}</td><td class="num-col">{{ r.value }}</td></tr>
+        {%- endfor %}
+        </tbody>
+      </table>
+      <div class="footnotes">{% for f in s.calc.footnotes %}<p>{{ f }}</p>{% endfor %}</div>
+      </div>
+    {%- endif %}
   </div>
-  {%- endif %}
-  <table class="calc">
-    <thead><tr><th>{{ L.col_item }}</th><th class="amt">{{ L.col_amount }}</th></tr></thead>
-    <tbody>
-    {%- for r in calc.rows %}
-      <tr class="{{ r.cls }}">
-        <td>{{ r.label }}</td><td class="amt">{{ r.value }}</td>
-      </tr>
-    {%- endfor %}
-    </tbody>
-  </table>
-  </div>
-  <p class="formula"><b>{{ L.formula_label }}:</b> {{ L.formula }}</p>
-  {%- if calc.sme_unknown %}
-  <div class="callout callout-caution"><p>{{ L.sme_unknown_note }}</p></div>
-  {%- endif %}
-  {%- if calc.estimated %}
-  <div class="callout callout-caution">
-    <strong>{{ L.estimated_title }}</strong>
-    {{ L.estimated_intro }}
-    <ul>{% for e in calc.estimated %}<li>{{ e }}</li>{% endfor %}</ul>
-  </div>
-  {%- endif %}
-  {%- if calc.warnings %}
-  <div class="callout callout-info">
-    <strong>{{ L.calc_warnings_title }}</strong>
-    <ul>{% for w in calc.warnings %}<li>{{ w }}</li>{% endfor %}</ul>
-  </div>
+  {%- if s.note %}
+  {{ margin_note(s.note) }}
   {%- endif %}
 </section>
+{%- endfor %}
+</main>
 
-<section id="eligibility">
-  <div class="keep">
-  {{ heading(5, L.sec_eligibility) }}
-  <p class="hint">{{ L.eligibility_hint }}</p>
+{%- if appendix %}
+<section id="review" class="appendix">
+  <p class="appendix-title">{{ appendix.title }}</p>
+
+  {%- if appendix.eligibility %}
+  <h3>{{ appendix.subs.eligibility }}</h3>
   <table class="kv">
     <tbody>
-      <tr><th>{{ L.verdict }}</th><td><span class="verdict verdict-{{ eligibility.verdict }}">{{ eligibility.verdict_label }}</span></td></tr>
-      <tr><th>{{ L.registered_in_germany }}</th><td><span class="tri tri-{{ eligibility.registered }}">{{ eligibility.registered_label }}</span></td></tr>
-      <tr><th>{{ L.genuine_rd }}</th><td><span class="tri tri-{{ eligibility.genuine_rd }}">{{ eligibility.genuine_rd_label }}</span></td></tr>
+    {%- for r in appendix.eligibility.rows %}
+      <tr><td>{{ r.label }}</td><td><span class="lvl lvl-{{ r.level }}">{% if r.strong %}<span class="dot" aria-hidden="true"></span>{% endif %}{{ r.value }}</span></td></tr>
+    {%- endfor %}
     </tbody>
   </table>
-  </div>
-  <h3>{{ L.reasoning }}</h3>
-  {{ blocks(eligibility.reasoning_blocks, L.no_content) }}
-</section>
+  {{ blocks(appendix.eligibility.reasoning_blocks) }}
+  {%- endif %}
 
-<section id="notes">
-  {{ heading(6, L.sec_notes) }}
-  {%- if notes %}
+  <h3>{{ appendix.subs.notes }}</h3>
+  {%- if appendix.notes %}
   <ul class="notes">
-    {%- for n in notes %}
-    <li class="{{ n.severity }}"><span class="tag sev">{{ n.severity_label }}</span><span class="tag">{{ n.origin_label }}</span>{{ n.text }}</li>
+    {%- for n in appendix.notes %}
+    <li class="{{ n.severity }}"><span class="tag">{{ n.severity_label }}</span><span>{{ n.text }} <span class="origin">· {{ n.origin_label }}</span></span></li>
     {%- endfor %}
   </ul>
   {%- else %}
   <p class="empty">{{ L.no_notes }}</p>
   {%- endif %}
-</section>
 
-<section id="appendix" class="appendix">
-  {{ heading("A", L.sec_appendix) }}
-  <table class="input">
-    <thead><tr><th>{{ L.col_field }}</th><th>{{ L.col_value }}</th><th>{{ L.col_source }}</th></tr></thead>
+  <h3>{{ appendix.subs.inputs }}</h3>
+  <table class="inputs">
+    <thead><tr><th class="c-field">{{ L.col_field }}</th><th>{{ L.col_value }}</th><th class="c-src">{{ L.col_source }}</th></tr></thead>
     <tbody>
-    {%- for f in appendix %}
+    {%- for f in appendix.inputs %}
       <tr class="row-{{ f.source }}">
-        <td>{{ f.label }}</td>
-        <td>{% if f.blocks %}{{ blocks(f.blocks) }}{% else %}{{ f.value }}{% endif %}
-          {%- if f.note %}<div class="note-inline"><p class="conf-reason">{{ L.col_note }}: {{ f.note }}</p></div>{% endif %}</td>
-        <td><span class="src src-{{ f.source }}">{{ f.source_label }}</span></td>
+        <td class="c-field">{{ f.label }}</td>
+        <td class="c-val">{% if f.blocks %}{{ blocks(f.blocks) }}{% else %}{{ f.value }}{% endif %}
+          {%- if f.note %}<div class="est-note">{{ L.estimate_note }}: {{ f.note }}</div>{% endif %}</td>
+        <td class="c-src"><span class="src src-{{ f.source }}">{{ f.source_label }}</span></td>
       </tr>
     {%- endfor %}
     </tbody>
   </table>
 </section>
+{%- endif %}
 
+<footer class="screen-footer">{{ footer }}</footer>
 </div>
 </body>
 </html>

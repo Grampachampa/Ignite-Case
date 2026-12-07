@@ -8,17 +8,25 @@ Locally-run web app that helps a consultant prepare a BSFZ application draft
 1. **Input** — the consultant either fills the form manually or uploads a company
    description (PDF / TXT, or pasted text) and lets the LLM fill the form.
 2. **Review** — every field shows its provenance (`user` / `extracted` /
-   `estimated` / missing). Estimated values carry an `estimate_note` explaining
-   what was estimated and how. Missing values are highlighted.
+   `estimated` / missing). Extracted values are stated in a source (a note may
+   document a unit/currency conversion). Estimated values carry an `estimate_note`
+   explaining what was estimated and how, and must be **confirmed** by the
+   consultant (confirming makes them `user` values). Missing values are highlighted.
 3. **Fill missing** — either upload *another* document (only still-missing fields
    are filled from it) or ask the LLM to estimate the remaining fields from what
    is already known. Already-filled fields are never overwritten.
 4. **Calculate** — eligible costs and the tax credit are computed
    deterministically in Python (never by the LLM), live as the form changes.
-5. **Draft** — the LLM writes the BSFZ draft sections (structured output).
-   Sections are editable in the preview; each carries a confidence score.
+5. **Screen, then draft** — the LLM first judges whether the project is genuine R&D
+   (`yes | no | unsure`). Not eligible (routine work, or not registered in Germany)
+   → an **assessment memo** explaining why, with no activities and no cost figures.
+   Eligible or unsure → a **claim draft** (unsure gets an "R&D character uncertain"
+   warning). Screening first avoids the model arguing for R&D it has just written up.
+   Sections are editable in the preview; scored sections carry a confidence score.
 6. **Export** — PDF (HTML template printed by headless Chromium via Playwright)
-   or DOCX (python-docx).
+   or DOCX (python-docx), as a *review copy* (margin notes, eligibility, consultant
+   notes, input appendix) or a *clean copy* (content only). Cost figures are
+   recomputed server-side from the draft's inputs on export. See DOCUMENT_DESIGN.md.
 7. **History** — current form + all generated drafts are kept in browser
    `localStorage`; a history panel lists past drafts to reopen / delete.
 
@@ -38,7 +46,8 @@ Locally-run web app that helps a consultant prepare a BSFZ application draft
 | `contractor_costs_eur` | float ≥ 0 | |
 | `depreciation_eur` | float ≥ 0 | assumed: equipment used exclusively for the project |
 
-Each field is a `FieldValue {value, source, estimate_note}`.
+Each field is a `FieldValue {value, source, estimate_note}`. Types and ranges are
+validated server-side on every endpoint (invalid profile → HTTP 422).
 Non-field settings: `claim_year` (`current` \| `past` — past = one of the previous
 4 years; same rules assumed, note added), `language` (`en` default \| `de`).
 
@@ -54,6 +63,9 @@ draft generation is blocked until the consultant provides one.
 - SME status unknown (missing input, not already disqualified) → show both rates
 - Missing cost components count as 0 and are flagged in the calc box and notes;
   the calculation is never blocked.
+- Headline figures use only consultant-entered and extracted values. Unconfirmed
+  AI estimates are excluded (costs count as 0, size figures leave SME status open)
+  and only feed a separate **scenario** ("if the estimates hold").
 
 ## Eligibility (naive)
 
@@ -66,16 +78,17 @@ Any `no` → not_eligible; all `yes` → eligible; otherwise unsure.
 
 ## Draft document
 
-1. Header: company, claim year, generation date, "draft — not tax advice" disclaimer
-2. Project title & summary
-3. Statement of technical uncertainty
-4. Qualifying R&D activities (table: activity, description, maps-to)
-5. Estimated eligible costs & indicative tax credit (table with formula)
-6. Eligibility assessment
-7. Notes for the consultant (system-generated + LLM-generated)
+Two kinds (`Draft.kind`), layout and review/clean modes in DOCUMENT_DESIGN.md:
 
-Sections 2–5 carry a confidence score `strong | needs_review | weak` with a reason.
-The cost section confidence is computed in code (missing → weak, estimates → needs_review).
+- **Claim draft**: project title & summary, statement of technical uncertainty,
+  qualifying R&D activities (may be empty), eligible costs & indicative tax credit;
+  review appendix with eligibility assessment, consultant notes and input data.
+- **Assessment memo**: project summary, why the facts do not support a claim, what
+  could change the assessment; review appendix. No activities, no cost figures.
+
+Claim sections carry a confidence score `strong | needs_review | weak` with a reason.
+The cost section confidence is computed in code (missing or unconfirmed cost
+estimates → weak, open SME status → needs_review).
 
 ## Architecture
 
@@ -102,7 +115,7 @@ The cost section confidence is computed in code (missing → weak, estimates →
 | POST | `/api/estimate` | `{profile}` | `ExtractResponse` (estimates missing fields from known ones) |
 | POST | `/api/calculate` | `{profile}` | `CostCalculation` |
 | POST | `/api/draft` | `{profile, language}` | `Draft` |
-| POST | `/api/export/{pdf\|docx}` | `Draft` | file download |
+| POST | `/api/export/{pdf\|docx}?mode=review\|clean` | `Draft` | file download (figures recomputed) |
 
 The backend is stateless; drafts (incl. consultant edits) live in the browser and
 are sent back in full for export.

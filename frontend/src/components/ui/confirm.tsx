@@ -12,22 +12,23 @@ export interface ConfirmOptions {
   danger?: boolean
 }
 
-type ConfirmFn = (o: ConfirmOptions) => Promise<boolean>
-const Ctx = createContext<ConfirmFn>(async () => false)
+/** Resolves true (confirm button), false (cancel button) or null (dismissed with Esc / overlay click). */
+type ConfirmFn = (o: ConfirmOptions) => Promise<boolean | null>
+const Ctx = createContext<ConfirmFn>(async () => null)
 
 export function ConfirmProvider({ children }: { children: ReactNode }) {
   const [opts, setOpts] = useState<ConfirmOptions | null>(null)
-  const resolver = useRef<((v: boolean) => void) | null>(null)
+  const resolver = useRef<((v: boolean | null) => void) | null>(null)
 
   const confirm = useCallback<ConfirmFn>((o) => {
-    resolver.current?.(false)
+    resolver.current?.(null)
     setOpts(o)
-    return new Promise<boolean>((resolve) => {
+    return new Promise<boolean | null>((resolve) => {
       resolver.current = resolve
     })
   }, [])
 
-  const close = (v: boolean) => {
+  const close = (v: boolean | null) => {
     resolver.current?.(v)
     resolver.current = null
     setOpts(null)
@@ -38,7 +39,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
       {children}
       <Modal
         open={!!opts}
-        onOpenChange={(o) => !o && close(false)}
+        onOpenChange={(o) => !o && close(null)}
         title={opts?.title ?? ''}
         description={opts?.description}
         icon={

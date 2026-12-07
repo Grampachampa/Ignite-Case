@@ -1,4 +1,10 @@
-"""Draft → DOCX (python-docx), mirroring the HTML structure."""
+"""Draft → DOCX (python-docx), following docs/DOCUMENT_DESIGN.md.
+
+Cambria body, Calibri headings/tables, numbered sections with hairline rules, tables without
+vertical rules. In the review copy the margin notes become real Word comments anchored on the
+section headings, and the internal review appendix starts on a new page; the clean copy has
+neither.
+"""
 
 from __future__ import annotations
 
@@ -8,40 +14,38 @@ from typing import Any
 from docx import Document
 from docx.document import Document as DocxDocument
 from docx.enum.table import WD_TABLE_ALIGNMENT
-from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK, WD_TAB_ALIGNMENT
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
-from docx.shared import Mm, Pt, RGBColor
+from docx.shared import Mm, Pt, RGBColor, Twips
 from docx.table import Table, _Cell
 from docx.text.paragraph import Paragraph
+from docx.text.run import Run
 
-from fzulg.models import Draft
+from fzulg.models import Draft, ExportMode
 
 from .context import build_context
 
-INK = RGBColor(0x1D, 0x23, 0x30)
-INK2 = RGBColor(0x4A, 0x52, 0x63)
-INK3 = RGBColor(0x7A, 0x82, 0x93)
-ACCENT = RGBColor(0x1F, 0x4F, 0x82)
+SERIF = "Cambria"
+SANS = "Calibri"
+
+INK = RGBColor(0x1B, 0x1F, 0x27)
+INK2 = RGBColor(0x47, 0x4E, 0x5C)
+INK3 = RGBColor(0x73, 0x7A, 0x87)
+HEX_RULE = "D3D7DE"
+HEX_RULE_STRONG = "8A909B"
+HEX_INK = "1B1F27"
 LEVEL_COLOR = {
-    "strong": RGBColor(0x1E, 0x7A, 0x46),
-    "eligible": RGBColor(0x1E, 0x7A, 0x46),
-    "yes": RGBColor(0x1E, 0x7A, 0x46),
-    "needs_review": RGBColor(0x9A, 0x62, 0x00),
-    "unsure": RGBColor(0x9A, 0x62, 0x00),
-    "warning": RGBColor(0x9A, 0x62, 0x00),
-    "estimated": RGBColor(0x9A, 0x62, 0x00),
-    "weak": RGBColor(0xB3, 0x26, 0x1E),
-    "not_eligible": RGBColor(0xB3, 0x26, 0x1E),
-    "no": RGBColor(0xB3, 0x26, 0x1E),
-    "missing": RGBColor(0xB3, 0x26, 0x1E),
-    "extracted": ACCENT,
-    "user": INK2,
+    "strong": RGBColor(0x23, 0x78, 0x4A),
+    "needs_review": RGBColor(0xA5, 0x65, 0x0A),
+    "weak": RGBColor(0xB3, 0x32, 0x2A),
 }
-FILL_SOFT = "F4F6F9"
-FILL_ACCENT = "E8EFF8"
-FILL_AMBER = "FDF1DC"
-FILL_RED = "FBE6E4"
+HEX_AMBER = "A5650A"
+SOURCE_COLOR = {"estimated": LEVEL_COLOR["needs_review"], "missing": LEVEL_COLOR["weak"]}
+
+PAGE_W, MARGIN_X = 210, 28
+TEXT_W = PAGE_W - 2 * MARGIN_X  # 154 mm
+LANG_TAG = {"en": "en-GB", "de": "de-DE"}
 
 
 # ---------------------------------------------------------------------------
@@ -49,207 +53,458 @@ FILL_RED = "FBE6E4"
 # ---------------------------------------------------------------------------
 
 
-def _shade(cell: _Cell, fill: str) -> None:
+def _el(tag: str, **attrs: str) -> OxmlElement:
+    el = OxmlElement(tag)
+    for k, v in attrs.items():
+        el.set(qn(f"w:{k}"), v)
+    return el
+
+
+_TBLPR_ORDER = ("tblStyle", "tblpPr", "tblOverlap", "bidiVisual", "tblStyleRowBandSize", "tblStyleColBandSize",
+                "tblW", "jc", "tblCellSpacing", "tblInd", "tblBorders", "shd", "tblLayout", "tblCellMar", "tblLook")
+_RPR_ORDER = ("rStyle", "rFonts", "b", "bCs", "i", "iCs", "caps", "smallCaps", "strike", "dstrike", "outline",
+              "shadow", "emboss", "imprint", "noProof", "snapToGrid", "vanish", "webHidden", "color", "spacing",
+              "w", "kern", "position", "sz", "szCs", "highlight", "u", "effect", "bdr", "shd", "fitText",
+              "vertAlign", "rtl", "cs", "em", "lang", "eastAsianLayout", "specVanish", "oMath")
+
+
+def _insert(parent, child, order: tuple[str, ...]) -> None:
+    """Insert ``child`` into ``parent`` respecting the OOXML schema sequence ``order`` (Word is strict)."""
+    name = child.tag.split("}")[1]
+    for old in parent.findall(child.tag):
+        parent.remove(old)
+    later = set(order[order.index(name) + 1:])
+    for existing in parent:
+        if existing.tag.split("}")[1] in later:
+            existing.addprevious(child)
+            return
+    parent.append(child)
+
+
+def _set_fonts(rpr_owner, font: str) -> None:
+    """Set all four rFonts slots (and drop theme fonts) on a style or run."""
+    rpr = rpr_owner.get_or_add_rPr()
+    rfonts = rpr.find(qn("w:rFonts"))
+    if rfonts is None:
+        rfonts = _el("w:rFonts")
+        rpr.insert(0, rfonts)
+    for attr in ("ascii", "hAnsi", "eastAsia", "cs"):
+        rfonts.set(qn(f"w:{attr}"), font)
+    for attr in ("asciiTheme", "hAnsiTheme", "eastAsiaTheme", "cstheme"):
+        rfonts.attrib.pop(qn(f"w:{attr}"), None)
+
+
+def _run(
+    par: Paragraph,
+    text: str,
+    *,
+    bold: bool = False,
+    italic: bool = False,
+    size: float | None = None,
+    color: RGBColor | None = None,
+    font: str | None = None,
+    caps: bool = False,
+    spacing: float | None = None,
+) -> Run:
+    run = par.add_run(text)
+    if bold:
+        run.bold = True
+    if italic:
+        run.italic = True
+    if size:
+        run.font.size = Pt(size)
+    if color is not None:
+        run.font.color.rgb = color
+    if font:
+        _set_fonts(run._r, font)
+    if caps:
+        run.font.all_caps = True
+    if spacing is not None:  # character spacing (letter-spacing) in pt
+        _insert(run._r.get_or_add_rPr(), _el("w:spacing", val=str(int(spacing * 20))), _RPR_ORDER)
+    return run
+
+
+def _fmt(par: Paragraph, before: float = 0, after: float = 0, line: float | None = None, keep_next: bool = False) -> Paragraph:
+    pf = par.paragraph_format
+    pf.space_before = Pt(before)
+    pf.space_after = Pt(after)
+    if line is not None:
+        pf.line_spacing = line
+    if keep_next:
+        pf.keep_with_next = True
+    return par
+
+
+def _border(par: Paragraph, edge: str, *, sz: int = 4, color: str = HEX_RULE, space: int = 0) -> None:
+    """Paragraph border (sz in eighths of a point, space in points)."""
+    ppr = par._p.get_or_add_pPr()
+    pbdr = ppr.find(qn("w:pBdr"))
+    if pbdr is None:
+        pbdr = _el("w:pBdr")
+        # pBdr must precede shd/tabs/spacing/ind/jc etc.; inserting right after pStyle/keepNext is valid enough
+        anchor = None
+        for tag in ("w:shd", "w:tabs", "w:suppressAutoHyphens", "w:spacing", "w:ind", "w:jc", "w:rPr"):
+            anchor = ppr.find(qn(tag))
+            if anchor is not None:
+                break
+        if anchor is not None:
+            anchor.addprevious(pbdr)
+        else:
+            ppr.append(pbdr)
+    pbdr.append(_el(f"w:{edge}", val="single", sz=str(sz), space=str(space), color=color))
+
+
+def _cell_border(cell: _Cell, edge: str, *, sz: int, color: str) -> None:
     tc_pr = cell._tc.get_or_add_tcPr()
-    shd = OxmlElement("w:shd")
-    shd.set(qn("w:val"), "clear")
-    shd.set(qn("w:color"), "auto")
-    shd.set(qn("w:fill"), fill)
-    tc_pr.append(shd)
+    borders = tc_pr.find(qn("w:tcBorders"))
+    if borders is None:
+        borders = _el("w:tcBorders")
+        tc_pr.append(borders)
+    borders.append(_el(f"w:{edge}", val="single", sz=str(sz), space="0", color=color))
 
 
-def _repeat_header(row) -> None:
-    tr_pr = row._tr.get_or_add_trPr()
-    el = OxmlElement("w:tblHeader")
-    el.set(qn("w:val"), "true")
-    tr_pr.append(el)
-
-
-def _cell_margins(table: Table, top: float = 1.2, side: float = 2.0) -> None:
-    """Default cell padding (mm) for the whole table."""
+def _table_borders(table: Table) -> None:
+    """Hairline horizontal rules only; no vertical rules, no outer box."""
     tbl_pr = table._tbl.tblPr
-    mar = OxmlElement("w:tblCellMar")
-    for edge, mm in (("top", top), ("bottom", top), ("left", side), ("right", side)):
-        el = OxmlElement(f"w:{edge}")
-        el.set(qn("w:w"), str(int(mm * 56.7)))  # twips
-        el.set(qn("w:type"), "dxa")
-        mar.append(el)
-    tbl_pr.append(mar)
+    borders = _el("w:tblBorders")
+    for edge in ("top", "left", "bottom", "right", "insideH", "insideV"):  # schema order
+        if edge in ("bottom", "insideH"):
+            borders.append(_el(f"w:{edge}", val="single", sz="4", space="0", color=HEX_RULE))
+        else:
+            borders.append(_el(f"w:{edge}", val="nil"))
+    _insert(tbl_pr, borders, _TBLPR_ORDER)
+    mar = _el("w:tblCellMar")
+    for edge, mm in (("top", 1.0), ("left", 0.0), ("bottom", 1.0), ("right", 2.8)):
+        mar.append(_el(f"w:{edge}", w=str(int(mm * 56.7)), type="dxa"))
+    _insert(tbl_pr, mar, _TBLPR_ORDER)
+    _insert(tbl_pr, _el("w:tblInd", w="0", type="dxa"), _TBLPR_ORDER)
+
+
+def _set_widths(table: Table, widths_mm: list[float]) -> None:
+    table.autofit = False
+    tbl_pr = table._tbl.tblPr
+    _insert(tbl_pr, _el("w:tblLayout", type="fixed"), _TBLPR_ORDER)
+    grid = table._tbl.tblGrid
+    for gc, w in zip(grid.findall(qn("w:gridCol")), widths_mm):
+        gc.set(qn("w:w"), str(int(w * 56.7)))
+    for row in table.rows:
+        for cell, w in zip(row.cells, widths_mm):
+            cell.width = Mm(w)
+
+
+def _row_flags(row, *, header: bool = False, cant_split: bool = True) -> None:
+    tr_pr = row._tr.get_or_add_trPr()
+    if cant_split:
+        tr_pr.append(_el("w:cantSplit"))
+    if header:
+        tr_pr.append(_el("w:tblHeader"))
+
+
+def _cell_par(cell: _Cell, *, align=None, first: bool = True) -> Paragraph:
+    par = cell.paragraphs[0] if first else cell.add_paragraph()
+    _fmt(par, 0, 0, 1.15)
+    if align is not None:
+        par.alignment = align
+    return par
+
+
+def _cell_text(cell: _Cell, text: str, *, bold=False, color=None, size=9, align=None, font=SANS) -> Paragraph:
+    par = _cell_par(cell, align=align)
+    _run(par, text, bold=bold, color=color, size=size, font=font)
+    return par
+
+
+def _cell_blocks(cell: _Cell, blocks: list[dict[str, Any]], *, size: float = 9, color=None) -> None:
+    first = True
+    for b in blocks:
+        lines = [f"• {it}" for it in b["items"]] if b["type"] == "ul" else ["\n".join(b["lines"])]
+        for text in lines:
+            par = _cell_par(cell, first=first)
+            if not first:
+                par.paragraph_format.space_before = Pt(2.5)
+            first = False
+            parts = text.split("\n")
+            for i, line in enumerate(parts):
+                r = _run(par, line, size=size, color=color, font=SANS)
+                if i < len(parts) - 1:
+                    r.add_break()
+
+
+def _header_row(table: Table, headers: list[str], *, right: set[int] = frozenset()) -> None:
+    row = table.rows[0]
+    _row_flags(row, header=True)
+    for i, (cell, text) in enumerate(zip(row.cells, headers)):
+        par = _cell_text(cell, text, bold=True, color=INK2, size=8,
+                         align=WD_ALIGN_PARAGRAPH.RIGHT if i in right else None)
+        par.paragraph_format.keep_with_next = True
+        _cell_border(cell, "bottom", sz=6, color=HEX_RULE_STRONG)
+
+
+def _new_table(doc: DocxDocument, headers: list[str] | None, widths: list[float], *, right: set[int] = frozenset()) -> Table:
+    table = doc.add_table(rows=1 if headers else 0, cols=len(widths))
+    table.alignment = WD_TABLE_ALIGNMENT.LEFT
+    _table_borders(table)
+    if headers:
+        _header_row(table, headers, right=right)
+    return table
 
 
 def _keep_together(table: Table) -> None:
-    """Keep a (short) table on one page: every row keeps with the next."""
     for row in table.rows[:-1]:
         for cell in row.cells:
             for par in cell.paragraphs:
                 par.paragraph_format.keep_with_next = True
 
 
-def _no_split(row) -> None:
-    tr_pr = row._tr.get_or_add_trPr()
-    tr_pr.append(OxmlElement("w:cantSplit"))
+# ---------------------------------------------------------------------------
+# Document setup
+# ---------------------------------------------------------------------------
 
 
-def _run(par: Paragraph, text: str, *, bold=False, italic=False, size=None, color=None):
-    run = par.add_run(text)
-    run.bold = bold or None
-    run.italic = italic or None
-    if size:
-        run.font.size = Pt(size)
-    if color is not None:
-        run.font.color.rgb = color
-    return run
-
-
-def _space(par: Paragraph, before: float = 0, after: float = 4) -> Paragraph:
-    par.paragraph_format.space_before = Pt(before)
-    par.paragraph_format.space_after = Pt(after)
-    return par
-
-
-def _cell_text(cell: _Cell, text: str, *, bold=False, color=None, size=None, align=None) -> Paragraph:
-    par = cell.paragraphs[0]
-    _run(par, text, bold=bold, color=color, size=size)
-    if align is not None:
-        par.alignment = align
-    _space(par, 0, 0)
-    return par
-
-
-def _add_blocks(container, blocks: list[dict[str, Any]], *, size: float | None = None, first_par=None) -> None:
-    """Render text blocks into a Document or table cell."""
-    first = first_par
-    for b in blocks:
-        if b["type"] == "ul":
-            for item in b["items"]:
-                if first is not None:
-                    par, first = first, None
-                    _run(par, "• ")
-                else:
-                    par = container.add_paragraph(style="List Bullet")
-                _run(par, item, size=size)
-                _space(par, 0, 2)
-        else:
-            par, first = (first, None) if first is not None else (container.add_paragraph(), None)
-            for i, line in enumerate(b["lines"]):
-                r = _run(par, line, size=size)
-                if i < len(b["lines"]) - 1:
-                    r.add_break()
-            _space(par, 0, 4)
-
-
-def _table(doc: DocxDocument, headers: list[str], widths_mm: list[float]) -> Table:
-    table = doc.add_table(rows=1, cols=len(headers))
-    table.style = "Table Grid"
-    table.alignment = WD_TABLE_ALIGNMENT.CENTER
-    _cell_margins(table)
-    hdr = table.rows[0]
-    _repeat_header(hdr)
-    for cell, text in zip(hdr.cells, headers):
-        _cell_text(cell, text, bold=True, color=INK2, size=9)
-        _shade(cell, FILL_SOFT)
-    _set_widths(table, widths_mm)
-    return table
-
-
-def _set_widths(table: Table, widths_mm: list[float]) -> None:
-    table.autofit = False
-    for row in table.rows:
-        for cell, w in zip(row.cells, widths_mm):
-            cell.width = Mm(w)
-
-
-def _callout(doc: DocxDocument, title: str | None, intro: str | None, items: list[str], fill: str, color) -> None:
-    table = doc.add_table(rows=1, cols=1)
-    table.style = "Table Grid"
-    _cell_margins(table, top=1.8, side=2.8)
-    cell = table.rows[0].cells[0]
-    _shade(cell, fill)
-    par = cell.paragraphs[0]
-    _space(par, 0, 2)
-    if title:
-        _run(par, title, bold=True, color=color, size=9.5)
-        if intro:
-            _run(par, "\n")
-    if intro:
-        _run(par, intro, size=9)
-    for item in items:
-        p = cell.add_paragraph()
-        _space(p, 0, 1)
-        _run(p, "• " + item, size=9)
-    _set_widths(table, [180])
-    _space(doc.add_paragraph(), 0, 0)
-
-
-def _section_heading(doc: DocxDocument, num: str, title: str, badge: dict[str, str] | None, L) -> None:
-    h = doc.add_heading(level=1)
-    _run(h, f"{num}  ", color=INK3)
-    _run(h, title)
-    if badge:
-        par = _space(doc.add_paragraph(), 0, 6)
-        color = LEVEL_COLOR[badge["level"]]
-        _run(par, f"● {L['confidence']}: {badge['label']}", bold=True, size=9, color=color)
-        if badge["reason"]:
-            _run(par, f" — {badge['reason']}", italic=True, size=8.5, color=INK3)
-
-
-def _page_number_footer(doc: DocxDocument, left: str, L) -> None:
-    footer_style = doc.styles["Footer"]
-    footer_style.font.size = Pt(8)
-    footer_style.font.color.rgb = INK3
-    footer = doc.sections[0].footer
-    par = footer.paragraphs[0]
-    par.alignment = WD_ALIGN_PARAGRAPH.LEFT
-    _run(par, f"{left}    {L['page']} ", size=8, color=INK3)
-    for instr in ("PAGE", None, "NUMPAGES"):
-        if instr is None:
-            _run(par, f" {L['of']} ", size=8, color=INK3)
-            continue
-        fld = OxmlElement("w:fldSimple")
-        fld.set(qn("w:instr"), instr)
-        r = OxmlElement("w:r")
-        rpr = OxmlElement("w:rPr")
-        sz = OxmlElement("w:sz")
-        sz.set(qn("w:val"), "16")
-        rpr.append(sz)
-        t = OxmlElement("w:t")
-        t.text = "1"
-        r.append(rpr)
-        r.append(t)
-        fld.append(r)
-        par._p.append(fld)
+def _style(doc: DocxDocument, name: str, *, font: str, size: float, color=INK, bold: bool | None = None,
+           before: float = 0, after: float = 0, line: float | None = None, keep_next: bool = False) -> None:
+    st = doc.styles[name]
+    st.font.size = Pt(size)
+    st.font.color.rgb = color
+    st.font.bold = bold
+    st.font.italic = False
+    _set_fonts(st.element, font)
+    pf = st.paragraph_format
+    pf.space_before, pf.space_after = Pt(before), Pt(after)
+    if line is not None:
+        pf.line_spacing = line
+    pf.keep_with_next = keep_next or None
+    # The default template's Title has a bottom border; headings have theme colours. Drop both.
+    ppr = st.element.pPr
+    if ppr is not None:
+        for b in ppr.findall(qn("w:pBdr")):
+            ppr.remove(b)
 
 
 def _setup(doc: DocxDocument, ctx: dict[str, Any]) -> None:
     section = doc.sections[0]
-    section.page_width, section.page_height = Mm(210), Mm(297)
-    section.left_margin = section.right_margin = Mm(15)
-    section.top_margin, section.bottom_margin = Mm(16), Mm(18)
+    section.page_width, section.page_height = Mm(PAGE_W), Mm(297)
+    section.left_margin = section.right_margin = Mm(MARGIN_X)
+    section.top_margin, section.bottom_margin = Mm(22), Mm(22)
+    section.footer_distance = Mm(10)
 
-    normal = doc.styles["Normal"]
-    normal.font.name = "Calibri"
-    normal.font.size = Pt(10)
-    normal.font.color.rgb = INK
-    normal.element.rPr.rFonts.set(qn("w:eastAsia"), "Calibri")
-    for name, size, color in (("Title", 22, INK), ("Heading 1", 13, ACCENT), ("Heading 2", 10.5, INK)):
+    _style(doc, "Normal", font=SERIF, size=10.5, before=0, after=6, line=1.2)
+    _insert(doc.styles["Normal"].element.get_or_add_rPr(), _el("w:lang", val=LANG_TAG[ctx["lang"]]), _RPR_ORDER)
+    _style(doc, "Title", font=SANS, size=19, bold=True, after=5, line=1.05)
+    _style(doc, "Heading 1", font=SANS, size=12.5, bold=True, before=20, after=6, line=1.1, keep_next=True)
+    _style(doc, "Heading 2", font=SANS, size=10.5, bold=True, before=16, after=5, line=1.1, keep_next=True)
+    _style(doc, "List Bullet", font=SERIF, size=10.5, after=3, line=1.2)
+    _style(doc, "Footer", font=SANS, size=7, color=INK3)
+    for name in ("Title", "Heading 1", "Heading 2"):  # no theme spacing/kerning quirks
         st = doc.styles[name]
-        st.font.name = "Calibri"
-        st.font.size = Pt(size)
-        st.font.color.rgb = color
-        st.font.bold = True
-        rfonts = st.element.rPr.rFonts
-        for attr in ("w:ascii", "w:hAnsi", "w:eastAsia", "w:cs"):
-            rfonts.set(qn(attr), "Calibri")
-        for attr in ("w:asciiTheme", "w:hAnsiTheme", "w:eastAsiaTheme", "w:cstheme"):
-            if rfonts.get(qn(attr)) is not None:
-                del rfonts.attrib[qn(attr)]
-    doc.styles["Heading 1"].paragraph_format.space_before = Pt(14)
-    doc.styles["Heading 1"].paragraph_format.space_after = Pt(2)
+        rpr = st.element.get_or_add_rPr()
+        for tag in ("w:spacing", "w:kern"):
+            for el in rpr.findall(qn(tag)):
+                rpr.remove(el)
 
     props = doc.core_properties
-    props.title = f"{ctx['L']['doc_title']} — {ctx['company']}"
+    props.title = ctx["title"]
+    props.subject = ctx["doc_label"]
     props.author = "FZulG Draft Assistant"
-    props.language = ctx["lang"]
+    props.language = LANG_TAG[ctx["lang"]]
+
+
+def _footer(doc: DocxDocument, ctx: dict[str, Any]) -> None:
+    L = ctx["L"]
+    par = doc.sections[0].footer.paragraphs[0]
+    _fmt(par, 0, 0)
+    _border(par, "top", sz=4, color=HEX_RULE, space=4)
+    tabs = par.paragraph_format.tab_stops
+    for pos in (4680, 9360):  # the default Footer style's centre/right tabs (twips) would catch our tab
+        tabs.add_tab_stop(Twips(pos), WD_TAB_ALIGNMENT.CLEAR)
+    tabs.add_tab_stop(Mm(TEXT_W), WD_TAB_ALIGNMENT.RIGHT)
+    _run(par, ctx["footer"], size=7, color=INK3)
+    _run(par, f"\t{L['page']} ", size=7, color=INK3)
+    _field(par, "PAGE")
+    _run(par, f" {L['of']} ", size=7, color=INK3)
+    _field(par, "NUMPAGES")
+
+
+def _field(par: Paragraph, instr: str) -> None:
+    fld = _el("w:fldSimple", instr=instr)
+    r = OxmlElement("w:r")
+    rpr = OxmlElement("w:rPr")
+    rpr.append(_el("w:color", val="737A87"))
+    rpr.append(_el("w:sz", val="14"))
+    r.append(rpr)
+    t = OxmlElement("w:t")
+    t.text = "1"
+    r.append(t)
+    fld.append(r)
+    par._p.append(fld)
+
+
+# ---------------------------------------------------------------------------
+# Content
+# ---------------------------------------------------------------------------
+
+
+def _eyebrow(doc: DocxDocument, text: str, *, after: float = 4) -> Paragraph:
+    par = _fmt(doc.add_paragraph(), 0, after, 1.0)
+    _run(par, text, bold=True, size=7.5, color=INK3, font=SANS, caps=True, spacing=0.7)
+    return par
+
+
+def _heading(doc: DocxDocument, s: dict[str, Any], first: bool) -> Paragraph:
+    h = doc.add_heading(level=1)
+    h.paragraph_format.tab_stops.add_tab_stop(Mm(7))
+    if first:
+        h.paragraph_format.space_before = Pt(0)
+    else:
+        _border(h, "top", sz=4, color=HEX_RULE, space=10)
+    _run(h, s["num"], color=INK3)
+    _run(h, "\t" + s["title"])
+    return h
+
+
+def _comment(doc: DocxDocument, heading: Paragraph, note: dict[str, Any], L: dict[str, str]) -> None:
+    text = note["label"] + (f" — {note['reason']}" if note["reason"] else "")
+    comment = doc.add_comment(heading.runs, text=text, author=L["comment_author"], initials="AI")
+    for remark in note["remarks"]:
+        comment.add_paragraph(remark)
+
+
+def _body_blocks(doc: DocxDocument, blocks: list[dict[str, Any]], *, size: float | None = None) -> None:
+    for b in blocks:
+        if b["type"] == "ul":
+            for item in b["items"]:
+                par = doc.add_paragraph(style="List Bullet")
+                _run(par, item, size=size)
+        else:
+            par = doc.add_paragraph()
+            for i, line in enumerate(b["lines"]):
+                r = _run(par, line, size=size)
+                if i < len(b["lines"]) - 1:
+                    r.add_break()
+    # last paragraph of a section: no trailing space (the next heading brings its own)
+
+
+def _empty(doc: DocxDocument, text: str) -> None:
+    _run(doc.add_paragraph(), text, italic=True, color=INK3)
+
+
+def _activities(doc: DocxDocument, s: dict[str, Any]) -> None:
+    if not s["items"]:
+        _empty(doc, s["empty"])
+        return
+    widths = [38, TEXT_W - 38 - 40, 40]
+    table = _new_table(doc, s["cols"], widths)
+    for a in s["items"]:
+        row = table.add_row()
+        _row_flags(row)
+        c = row.cells
+        _cell_text(c[0], a["activity"], bold=True, size=9)
+        _cell_blocks(c[1], a["description_blocks"], size=9)
+        _cell_text(c[2], a["maps_to"], color=INK2, size=9)
+    _set_widths(table, widths)
+    _spacer(doc)
+
+
+def _costs(doc: DocxDocument, calc: dict[str, Any]) -> None:
+    widths = [TEXT_W - 34, 34]
+    table = _new_table(doc, [calc["col_item"], calc["col_amount"]], widths, right={1})
+    for r in calc["rows"]:
+        row = table.add_row()
+        _row_flags(row)
+        kind = r["kind"]
+        bold = kind in ("total", "result", "result2")
+        for i, cell in enumerate(row.cells):
+            _cell_text(cell, r["label"] if i == 0 else r["value"], bold=bold, size=9,
+                       align=WD_ALIGN_PARAGRAPH.RIGHT if i == 1 else None)
+            if kind in ("total", "result"):
+                _cell_border(cell, "top", sz=6, color=HEX_INK)
+            elif kind == "subtotal":
+                _cell_border(cell, "top", sz=4, color=HEX_RULE_STRONG)
+    for cell in table.rows[-1].cells:
+        _cell_border(cell, "bottom", sz=6, color=HEX_INK)
+    _set_widths(table, widths)
+    # table + footnotes form one block: every row keeps with the next, the last row with the footnotes
+    for row in table.rows:
+        for cell in row.cells:
+            for par in cell.paragraphs:
+                par.paragraph_format.keep_with_next = True
+    notes = calc["footnotes"]
+    for i, f in enumerate(notes):
+        par = _fmt(doc.add_paragraph(), 5 if i == 0 else 0, 2, 1.1, keep_next=i < len(notes) - 1)
+        _run(par, f, size=7.5, color=INK3, font=SANS)
+
+
+def _spacer(doc: DocxDocument) -> None:
+    """Tiny paragraph after a table so a following heading/table doesn't collide with it."""
+    par = _fmt(doc.add_paragraph(), 0, 0)
+    par.paragraph_format.line_spacing = Pt(4)
+
+
+def _appendix(doc: DocxDocument, ctx: dict[str, Any]) -> None:
+    L, a = ctx["L"], ctx["appendix"]
+    brk = doc.add_paragraph()
+    _fmt(brk, 0, 0).add_run().add_break(WD_BREAK.PAGE)
+    title = _eyebrow(doc, a["title"], after=12)
+    title.paragraph_format.space_before = Pt(0)
+    _border(title, "bottom", sz=6, color=HEX_RULE_STRONG, space=5)
+    first = True
+
+    def sub(text: str) -> None:
+        nonlocal first
+        h = doc.add_heading(text, level=2)
+        if first:
+            h.paragraph_format.space_before = Pt(0)
+            first = False
+
+    if a["eligibility"]:
+        sub(a["subs"]["eligibility"])
+        el = a["eligibility"]
+        widths = [64, TEXT_W - 64]
+        table = _new_table(doc, None, widths)
+        for r in el["rows"]:
+            row = table.add_row()
+            _row_flags(row)
+            _cell_text(row.cells[0], r["label"], color=INK2, size=9)
+            par = _cell_par(row.cells[1])
+            prefix = "● " if r.get("strong") else ""
+            _run(par, prefix + r["value"], bold=True, size=9, font=SANS, color=LEVEL_COLOR.get(r["level"]))
+        _set_widths(table, widths)
+        _keep_together(table)
+        _spacer(doc)
+        _body_blocks(doc, el["reasoning_blocks"], size=10)
+
+    sub(a["subs"]["notes"])
+    if a["notes"]:
+        for n in a["notes"]:
+            par = _fmt(doc.add_paragraph(), 0, 4, 1.15)
+            pf = par.paragraph_format
+            pf.left_indent, pf.first_line_indent = Mm(20), Mm(-20)
+            pf.tab_stops.add_tab_stop(Mm(20))
+            color = LEVEL_COLOR["needs_review"] if n["severity"] == "warning" else INK3
+            _run(par, n["severity_label"], bold=True, size=7, color=color, font=SANS, caps=True, spacing=0.4)
+            _run(par, "\t" + n["text"], size=10)
+            _run(par, f"  · {n['origin_label']}", size=7.5, color=INK3, font=SANS)
+    else:
+        _empty(doc, L["no_notes"])
+
+    sub(a["subs"]["inputs"])
+    widths = [44, TEXT_W - 44 - 24, 24]
+    table = _new_table(doc, [L["col_field"], L["col_value"], L["col_source"]], widths)
+    for f in a["inputs"]:
+        row = table.add_row()
+        _row_flags(row, cant_split=not f["blocks"])
+        c = row.cells
+        _cell_text(c[0], f["label"], color=INK2, size=9)
+        if f["blocks"]:
+            _cell_blocks(c[1], f["blocks"], size=9)
+        else:
+            _cell_text(c[1], f["value"], size=9, color=SOURCE_COLOR.get("missing") if f["source"] == "missing" else None)
+        if f["note"]:
+            par = _cell_par(c[1], first=False)
+            par.paragraph_format.space_before = Pt(2)
+            _run(par, f"{L['estimate_note']}: {f['note']}", italic=True, size=7.5, color=INK3, font=SANS)
+        _cell_text(c[2], f["source_label"], bold=True, size=7.5, color=SOURCE_COLOR.get(f["source"], INK3))
+    _set_widths(table, widths)
 
 
 # ---------------------------------------------------------------------------
@@ -257,147 +512,57 @@ def _setup(doc: DocxDocument, ctx: dict[str, Any]) -> None:
 # ---------------------------------------------------------------------------
 
 
-def render_docx(draft: Draft) -> bytes:
-    """Render the draft as a Word document and return the .docx bytes."""
-    ctx = build_context(draft)
+def render_docx(draft: Draft, mode: ExportMode = "review") -> bytes:
+    """Render the draft as a Word document and return the .docx bytes.
+
+    ``mode="review"``: section confidence notes as Word comments + review appendix.
+    ``mode="clean"``: application text only, no comments.
+    """
+    ctx = build_context(draft, mode)
     L = ctx["L"]
     doc = Document()
     _setup(doc, ctx)
-    _page_number_footer(doc, f"{L['doc_title']} · {ctx['company']}", L)
+    _footer(doc, ctx)
 
-    # Header
-    _run(_space(doc.add_paragraph(), 0, 0), L["doc_subtitle"].upper(), bold=True, size=8.5, color=ACCENT)
-    doc.add_heading(L["doc_title"], level=0)
-    meta = doc.add_table(rows=0, cols=2)
-    for label, value in ((L["company"], ctx["company"]), (L["claim_year"], ctx["claim_year"]), (L["generated"], ctx["generated"])):
-        cells = meta.add_row().cells
-        _cell_text(cells[0], label, color=INK3, size=9.5)
-        _cell_text(cells[1], value, bold=True, size=9.5)
-    _set_widths(meta, [35, 145])
-    _space(doc.add_paragraph(), 0, 0)
-    _callout(doc, L["disclaimer_title"], L["disclaimer"], [], FILL_AMBER, LEVEL_COLOR["warning"])
-    _run(_space(doc.add_paragraph(), 0, 4), L["review_hint"], italic=True, size=8.5, color=INK3)
+    # Header block
+    _eyebrow(doc, ctx["eyebrow"])
+    doc.add_heading(ctx["title"], level=0)
+    meta = _fmt(doc.add_paragraph(), 0, 0, 1.1)
+    for i, m in enumerate(ctx["meta"]):
+        if i:
+            _run(meta, "  ·  ", size=8.5, color=INK3, font=SANS)
+        _run(meta, m, size=8.5, color=INK3, font=SANS)
+    if ctx["rd_unsure"]:
+        par = _fmt(doc.add_paragraph(), 12, 0, 1.15)
+        par.paragraph_format.left_indent = Mm(3)
+        _border(par, "left", sz=16, color=HEX_AMBER, space=6)
+        _run(par, L["rd_unsure_title"], bold=True, size=9, color=LEVEL_COLOR["needs_review"], font=SANS)
+        _run(par, f" — {L['rd_unsure_text']}", size=9, color=INK2, font=SANS)
+    _fmt(doc.add_paragraph(), 0, 0, 1.0).paragraph_format.line_spacing = Pt(14)  # header → first section
 
-    # 1 Summary
-    _section_heading(doc, "1", L["sec_summary"], ctx["summary"]["badge"], L)
-    par = _space(doc.add_paragraph(), 2, 4)
-    _run(par, L["project_title"].upper() + "\n", bold=True, size=8, color=INK3)
-    _run(par, ctx["project_title"], bold=True, size=12.5)
-    _blocks_or_empty(doc, ctx["summary"]["blocks"], L["no_content"])
+    for i, s in enumerate(ctx["sections"]):
+        h = _heading(doc, s, first=i == 0)
+        if s["note"]:
+            _comment(doc, h, s["note"], L)
+        if s["type"] == "text":
+            if s["blocks"]:
+                _body_blocks(doc, s["blocks"])
+            else:
+                _empty(doc, s["empty"])
+        elif s["type"] == "bullets":
+            if s["items"]:
+                for item in s["items"]:
+                    _run(doc.add_paragraph(style="List Bullet"), item)
+            else:
+                _empty(doc, s["empty"])
+        elif s["type"] == "activities":
+            _activities(doc, s)
+        elif s["type"] == "costs":
+            _costs(doc, s["calc"])
 
-    # 2 Technical uncertainty
-    _section_heading(doc, "2", L["sec_uncertainty"], ctx["uncertainty"]["badge"], L)
-    _blocks_or_empty(doc, ctx["uncertainty"]["blocks"], L["no_content"])
-
-    # 3 Activities
-    acts = ctx["activities"]
-    _section_heading(doc, "3", L["sec_activities"], acts["badge"], L)
-    if acts["items"]:
-        table = _table(doc, [L["col_activity"], L["col_description"], L["col_maps_to"]], [42, 90, 48])
-        for a in acts["items"]:
-            row = table.add_row()
-            _no_split(row)
-            c = row.cells
-            _cell_text(c[0], a["activity"], bold=True, size=9)
-            _add_blocks(c[1], a["description_blocks"], size=9, first_par=c[1].paragraphs[0])
-            _cell_text(c[2], a["maps_to"], color=INK2, size=9)
-        _set_widths(table, [42, 90, 48])
-    else:
-        _empty(doc, L["no_activities"])
-
-    # 4 Costs
-    calc = ctx["calc"]
-    _section_heading(doc, "4", L["sec_costs"], calc["badge"], L)
-    if calc["missing"]:
-        _callout(doc, L["missing_title"], L["missing_intro"], calc["missing"], FILL_RED, LEVEL_COLOR["weak"])
-    table = _table(doc, [L["col_item"], L["col_amount"]], [125, 55])
-    table.rows[0].cells[1].paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.RIGHT
-    for r in calc["rows"]:
-        row = table.add_row()
-        bold = bool(r.get("total") or r.get("result"))
-        color = ACCENT if r.get("result") else INK3 if r.get("muted") else None
-        _cell_text(row.cells[0], r["label"], bold=bold, color=color, size=9.5)
-        vcolor = LEVEL_COLOR["warning"] if r.get("flag") else color
-        _cell_text(row.cells[1], r["value"], bold=bold, color=vcolor, size=9.5, align=WD_ALIGN_PARAGRAPH.RIGHT)
-        if r.get("result"):
-            for cell in row.cells:
-                _shade(cell, FILL_ACCENT)
-    _set_widths(table, [125, 55])
-    _keep_together(table)
-    par = _space(doc.add_paragraph(), 6, 6)
-    _run(par, f"{L['formula_label']}: ", bold=True, size=9)
-    _run(par, L["formula"], size=9, color=INK2)
-    if calc["sme_unknown"]:
-        _callout(doc, None, L["sme_unknown_note"], [], FILL_AMBER, LEVEL_COLOR["warning"])
-    if calc["estimated"]:
-        _callout(doc, L["estimated_title"], L["estimated_intro"], calc["estimated"], FILL_AMBER, LEVEL_COLOR["warning"])
-    if calc["warnings"]:
-        _callout(doc, L["calc_warnings_title"], None, calc["warnings"], FILL_SOFT, INK2)
-
-    # 5 Eligibility
-    el = ctx["eligibility"]
-    _section_heading(doc, "5", L["sec_eligibility"], None, L)
-    _run(_space(doc.add_paragraph(), 0, 6), L["eligibility_hint"], italic=True, size=8.5, color=INK3)
-    kv = doc.add_table(rows=0, cols=2)
-    kv.style = "Table Grid"
-    _cell_margins(kv)
-    for i, (label, text, level) in enumerate(
-        (
-            (L["verdict"], el["verdict_label"], el["verdict"]),
-            (L["registered_in_germany"], el["registered_label"], el["registered"]),
-            (L["genuine_rd"], el["genuine_rd_label"], el["genuine_rd"]),
-        )
-    ):
-        cells = kv.add_row().cells
-        _cell_text(cells[0], label, color=INK2, size=9.5)
-        _cell_text(cells[1], text, bold=True, color=LEVEL_COLOR.get(level), size=11 if i == 0 else 9.5)
-    _set_widths(kv, [75, 105])
-    _keep_together(kv)
-    doc.add_heading(L["reasoning"], level=2)
-    _blocks_or_empty(doc, el["reasoning_blocks"], L["no_content"])
-
-    # 6 Notes
-    _section_heading(doc, "6", L["sec_notes"], None, L)
-    if ctx["notes"]:
-        for n in ctx["notes"]:
-            par = _space(doc.add_paragraph(style="List Bullet"), 0, 3)
-            warn = n["severity"] == "warning"
-            _run(par, f"{n['severity_label'].upper()} ", bold=True, size=8, color=LEVEL_COLOR["warning"] if warn else INK3)
-            _run(par, f"[{n['origin_label']}] ", size=8, color=INK3)
-            _run(par, n["text"], size=9.5)
-    else:
-        _empty(doc, L["no_notes"])
-
-    # Appendix
-    doc.add_page_break()
-    _section_heading(doc, "A", L["sec_appendix"], None, L)
-    table = _table(doc, [L["col_field"], L["col_value"], L["col_source"]], [50, 95, 35])
-    for f in ctx["appendix"]:
-        row = table.add_row()
-        c = row.cells
-        _cell_text(c[0], f["label"], color=INK2, size=9)
-        if f["blocks"]:
-            _add_blocks(c[1], f["blocks"], size=9, first_par=c[1].paragraphs[0])
-        else:
-            _cell_text(c[1], f["value"], size=9, color=LEVEL_COLOR["missing"] if f["source"] == "missing" else None)
-        if f["note"]:
-            p = c[1].add_paragraph()
-            _space(p, 2, 0)
-            _run(p, f"{L['col_note']}: {f['note']}", italic=True, size=8, color=INK3)
-        _cell_text(c[2], f["source_label"], bold=True, size=8, color=LEVEL_COLOR.get(f["source"], INK2))
-    _set_widths(table, [50, 95, 35])
+    if ctx["appendix"]:
+        _appendix(doc, ctx)
 
     buf = io.BytesIO()
     doc.save(buf)
     return buf.getvalue()
-
-
-def _empty(doc: DocxDocument, text: str) -> None:
-    _run(doc.add_paragraph(), text, italic=True, color=INK3)
-
-
-def _blocks_or_empty(doc: DocxDocument, blocks: list[dict[str, Any]], empty_text: str) -> None:
-    if blocks:
-        _add_blocks(doc, blocks)
-    else:
-        _empty(doc, empty_text)

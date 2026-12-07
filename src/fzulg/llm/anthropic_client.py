@@ -7,7 +7,15 @@ from typing import TypeVar
 import anthropic
 from pydantic import BaseModel
 
-from ..models import CompanyProfile, CostCalculation, Language, LLMDraftOutput, LLMExtraction
+from ..models import (
+    CompanyProfile,
+    CostCalculation,
+    Language,
+    LLMAssessmentMemo,
+    LLMDraftOutput,
+    LLMExtraction,
+    LLMRDAssessment,
+)
 from . import prompts
 from .base import LLMError, SourceDocument
 
@@ -84,10 +92,26 @@ class AnthropicLLM:
             system=prompts.ESTIMATE_SYSTEM, content=content, output=LLMExtraction, effort="low", max_tokens=16000
         )
 
+    def assess(self, profile: CompanyProfile, language: Language) -> LLMRDAssessment:
+        content = [{"type": "text", "text": prompts.assess_user_text(profile, language)}]
+        return self._parse(
+            system=prompts.ASSESS_SYSTEM, content=content, output=LLMRDAssessment, effort="medium", max_tokens=8000
+        )
+
     def generate_draft(
-        self, profile: CompanyProfile, calculation: CostCalculation, language: Language
+        self,
+        profile: CompanyProfile,
+        calculation: CostCalculation,
+        language: Language,
+        assessment: LLMRDAssessment,
     ) -> LLMDraftOutput:
-        content = [{"type": "text", "text": prompts.draft_user_text(profile, calculation, language)}]
+        content = [{"type": "text", "text": prompts.draft_user_text(profile, calculation, language, assessment)}]
         return self._parse(
             system=prompts.DRAFT_SYSTEM, content=content, output=LLMDraftOutput, effort="medium", max_tokens=16000
+        )
+
+    def generate_memo(self, profile: CompanyProfile, language: Language, reasons: list[str]) -> LLMAssessmentMemo:
+        content = [{"type": "text", "text": prompts.memo_user_text(profile, language, reasons)}]
+        return self._parse(
+            system=prompts.MEMO_SYSTEM, content=content, output=LLMAssessmentMemo, effort="medium", max_tokens=8000
         )

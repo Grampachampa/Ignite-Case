@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 
 from fzulg.api import app, get_llm
 from fzulg.llm import FakeLLM
+from fzulg.llm.fake_client import SAMPLE_PROJECT
 from fzulg.models import CompanyProfile, FieldValue, Source
 
 
@@ -40,7 +41,7 @@ def full_profile() -> CompanyProfile:
         company_activity="Machine vision for robots",
         employees=48,
         annual_revenue_eur=7_500_000.0,
-        project_description="Vision system for reflective parts with uncertain accuracy.",
+        project_description=SAMPLE_PROJECT,
         project_headcount=6,
         project_time_share_pct=70.0,
         personnel_costs_eur=500_000.0,

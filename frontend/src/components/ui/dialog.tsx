@@ -38,7 +38,9 @@ export function Modal({
             <div className="min-w-0 flex-1">
               <D.Title className="text-base font-semibold text-zinc-900">{title}</D.Title>
               {description ? (
-                <D.Description className="mt-1 text-sm leading-relaxed text-zinc-500">{description}</D.Description>
+                <D.Description asChild>
+                  <div className="mt-1 text-sm leading-relaxed text-zinc-500">{description}</div>
+                </D.Description>
               ) : (
                 <D.Description className="sr-only">{typeof title === 'string' ? title : 'Dialog'}</D.Description>
               )}

@@ -7,6 +7,7 @@ import math
 from .calc import calculate, combine_eligibility
 from .llm import LLMClient, SourceDocument
 from .models import (
+    AssessmentMemo,
     FIELD_KEYS,
     FIELD_SPECS,
     CompanyProfile,
@@ -16,6 +17,7 @@ from .models import (
     FieldValue,
     Language,
     LLMExtraction,
+    LLMSection,
     Note,
     Source,
 )
@@ -73,7 +75,9 @@ def merge_extraction(
 ) -> ExtractResponse:
     """Fill only the fields that are missing in ``profile`` from the LLM output.
 
-    Values with an ``estimate_note`` (or any value when ``estimating``) are marked as estimated.
+    Extraction (``estimating=False``) yields ``extracted`` values: they are stated in a source, and any
+    note only documents a unit/currency conversion or simple derivation. Only the estimation step yields
+    ``estimated`` values, which stay out of the headline figures until the consultant confirms them.
     """
     result = profile.model_copy(deep=True) if profile else CompanyProfile()
     filled: list[str] = []
@@ -89,7 +93,7 @@ def merge_extraction(
         note = (item.estimate_note or "").strip() or None
         if estimating and note is None:
             note = "Estimated by AI (no explanation was given)."
-        source = Source.estimated if (estimating or note) else Source.extracted
+        source = Source.estimated if estimating else Source.extracted
         setattr(result, key, FieldValue(value=value, source=source, estimate_note=note))
         filled.append(key)
     return ExtractResponse(profile=result, filled_fields=filled)
@@ -112,7 +116,8 @@ def estimate(llm: LLMClient, profile: CompanyProfile) -> ExtractResponse:
     return merge_extraction(profile, extraction, estimating=True)
 
 
-def system_notes(profile: CompanyProfile, calculation: CostCalculation) -> list[Note]:
+def system_notes(profile: CompanyProfile, calculation: CostCalculation | None) -> list[Note]:
+    """Deterministic notes. ``calculation`` is None for assessment memos (no cost content)."""
     notes: list[Note] = []
     for key in profile.missing_fields():
         notes.append(Note(origin="system", severity="warning", text=f"Missing value: {_label(key)}."))
@@ -122,13 +127,10 @@ def system_notes(profile: CompanyProfile, calculation: CostCalculation) -> list[
             Note(
                 origin="system",
                 severity="warning",
-                text=f"{_label(key)} is an AI estimate ({_display(f.value)}): "
+                text=f"{_label(key)} is an unconfirmed AI estimate ({_display(f.value)}): "
                 f"{f.estimate_note or 'no explanation given'}",
             )
         )
-    for w in calculation.warnings:
-        notes.append(Note(origin="system", severity="warning", text=w))
-
     employees = profile.value("employees")
     headcount = profile.value("project_headcount")
     if isinstance(employees, (int, float)) and isinstance(headcount, (int, float)) and headcount > employees:
@@ -139,6 +141,11 @@ def system_notes(profile: CompanyProfile, calculation: CostCalculation) -> list[
                 text=f"Project headcount ({headcount}) exceeds the company's employee count ({employees}).",
             )
         )
+    if calculation is None:
+        return notes
+    for w in calculation.warnings:
+        notes.append(Note(origin="system", severity="warning", text=w))
+
     if profile.claim_year == "past":
         notes.append(
             Note(
@@ -158,23 +165,64 @@ def system_notes(profile: CompanyProfile, calculation: CostCalculation) -> list[
 
 
 def generate_draft(llm: LLMClient, profile: CompanyProfile, language: Language) -> Draft:
+    """Screen the project first, then write either a claim draft or an assessment memo.
+
+    Screening before drafting matters: asking for a claim first biases the model towards
+    finding R&D in it. Not eligible (routine work, or not registered in Germany) -> memo
+    without activities or cost figures. Eligible or unsure -> claim draft.
+    """
     if profile.field("project_description").missing:
         raise DraftBlockedError(
             "A project description is required before a draft can be generated. "
             "The AI will not invent one — please provide it or upload a document that describes the project."
         )
-    calculation = calculate(profile)
-    output = llm.generate_draft(profile, calculation, language)
+    assessment = llm.assess(profile, language)
     reg = profile.value("registered_in_germany")
     eligibility = combine_eligibility(
         reg if isinstance(reg, bool) else None,
-        output.rd_assessment.genuine_rd,
-        output.rd_assessment.reasoning,
+        assessment.genuine_rd,
+        assessment.reasoning,
         language,
     )
+
+    if eligibility.verdict == "not_eligible":
+        reasons = [eligibility.reasoning]
+        memo = llm.generate_memo(profile, language, reasons)
+        notes = system_notes(profile, None)
+        notes += [Note(origin="llm", text=n) for n in memo.notes if n.strip()]
+        return Draft(
+            kind="assessment",
+            language=language,
+            profile=profile,
+            project_title=memo.project_title,
+            project_summary=LLMSection(
+                content=memo.project_summary,
+                confidence="strong",
+                confidence_reason="Neutral summary of the described project.",
+            ),
+            assessment=AssessmentMemo(why_not_rd=memo.why_not_rd, what_would_change=memo.what_would_change),
+            eligibility=eligibility,
+            notes=notes,
+        )
+
+    calculation = calculate(profile)
+    output = llm.generate_draft(profile, calculation, language, assessment)
     notes = system_notes(profile, calculation)
+    if eligibility.genuine_rd == "unsure":
+        notes.insert(
+            0,
+            Note(
+                origin="system",
+                severity="warning",
+                text="R&D character uncertain: the screening could not tell whether this is R&D. "
+                + assessment.reasoning,
+            ),
+        )
+    if not output.rd_activities.items:
+        notes.append(Note(origin="system", severity="warning", text="No qualifying R&D activities were identified."))
     notes += [Note(origin="llm", text=n) for n in output.notes if n.strip()]
     return Draft(
+        kind="claim",
         language=language,
         profile=profile,
         project_title=output.project_title,
@@ -185,3 +233,10 @@ def generate_draft(llm: LLMClient, profile: CompanyProfile, language: Language) 
         eligibility=eligibility,
         notes=notes,
     )
+
+
+def refresh_calculation(draft: Draft) -> Draft:
+    """Recompute cost figures from the draft's inputs (never trust figures sent back by the client)."""
+    if draft.kind != "claim":
+        return draft.model_copy(update={"calculation": None})
+    return draft.model_copy(update={"calculation": calculate(draft.profile)})

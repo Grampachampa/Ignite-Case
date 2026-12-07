@@ -14,6 +14,10 @@ export const ratePct = (rate: number) => (rate <= 1 ? rate * 100 : rate)
 export const formatRate = (rate: number | null | undefined) =>
   rate === null || rate === undefined ? '—' : `${numFmt.format(ratePct(rate))}%`
 
+/** Document percentages: "35%" in English, "35 %" in German. */
+export const formatPctLang = (rate: number | null | undefined, lang: 'en' | 'de' = 'en') =>
+  rate === null || rate === undefined ? '—' : `${numFmt.format(ratePct(rate))}${lang === 'de' ? ' %' : '%'}`
+
 export function formatDate(iso: string, lang: 'en' | 'de' = 'en', withTime = false) {
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return iso

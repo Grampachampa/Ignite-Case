@@ -1,35 +1,70 @@
-import type { CompanyProfile, CostCalculation, Draft, ExtractResponse, Health, Language } from '../types'
+import type { CompanyProfile, CostCalculation, Draft, ExportFormat, ExportMode, ExtractResponse, Health, Language } from '../types'
+import { FIELD_LABEL, FIELD_SPECS } from './fields'
 
 export class ApiError extends Error {
   status: number
-  constructor(message: string, status: number) {
+  /** Individual problems (e.g. one per invalid field for a 422); empty when there is just one message. */
+  details: string[]
+  constructor(message: string, status: number, details: string[] = []) {
     super(message)
     this.status = status
+    this.details = details
   }
 }
 
 /** `?mock=1` in the URL switches to an in-browser fake backend (dev / visual testing only). */
 export const MOCK_MODE = typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('mock')
 
+type ValidationItem = { loc?: unknown[]; msg?: string }
+
+/** Turns FastAPI's `detail` list into readable sentences ("Value error, A; B" -> ["A", "B"]). */
+export function validationMessages(detail: ValidationItem[]): string[] {
+  const out: string[] = []
+  const perField = new Map<string, number>()
+  for (const d of detail) {
+    const k = (d.loc ?? []).find((l): l is string => typeof l === 'string' && l in FIELD_SPECS)
+    if (k) perField.set(k, (perField.get(k) ?? 0) + 1)
+  }
+  const push = (text: string) => {
+    const sentence = text.charAt(0).toUpperCase() + text.slice(1)
+    if (!out.includes(sentence)) out.push(sentence)
+  }
+  for (const d of detail) {
+    const msg = String(d.msg ?? '').replace(/^Value error,\s*/i, '').trim()
+    if (!msg) continue
+    const fieldKey = (d.loc ?? []).find((l): l is string => typeof l === 'string' && l in FIELD_SPECS)
+    if (fieldKey) {
+      const label = FIELD_LABEL(fieldKey)
+      // A union type (str | int | float | bool) yields one error per member: collapse them.
+      if ((perField.get(fieldKey) ?? 0) > 1) push(`${label}: invalid value`)
+      else push(msg.includes(label) ? msg : `${label}: ${msg}`)
+      continue
+    }
+    // The profile's model validator reports all problems in one message, joined with "; ".
+    for (const part of msg.split(/;\s+/)) if (part.trim()) push(part.trim())
+  }
+  return out
+}
+
 async function errorFrom(res: Response): Promise<ApiError> {
   let message = `${res.status} ${res.statusText}`.trim()
+  let details: string[] = []
   let hasDetail = false
   try {
     const body = await res.json()
     hasDetail = body?.detail !== undefined
     if (typeof body?.detail === 'string') message = body.detail
     else if (Array.isArray(body?.detail)) {
-      // FastAPI validation errors
-      message = body.detail
-        .map((d: { loc?: unknown[]; msg?: string }) => `${(d.loc ?? []).slice(1).join('.')}: ${d.msg ?? ''}`)
-        .join('; ')
+      details = validationMessages(body.detail)
+      message = details.length === 1 ? details[0] : `${details.length} inputs are invalid`
+      if (details.length <= 1) details = []
     }
   } catch {
     /* not JSON */
   }
   // A 502/504 without a FastAPI body comes from the Vite proxy: the backend is down.
   if (!hasDetail && (res.status === 502 || res.status === 504)) message = 'Backend not reachable. Is the API server running on port 8000?'
-  return new ApiError(message, res.status)
+  return new ApiError(message, res.status, details)
 }
 
 async function request(path: string, init?: RequestInit): Promise<Response> {
@@ -84,7 +119,7 @@ export interface Api {
   estimate(profile: CompanyProfile): Promise<ExtractResponse>
   calculate(profile: CompanyProfile, signal?: AbortSignal): Promise<CostCalculation>
   draft(profile: CompanyProfile, language: Language): Promise<Draft>
-  exportDraft(draft: Draft, format: 'pdf' | 'docx'): Promise<{ blob: Blob; filename: string }>
+  exportDraft(draft: Draft, format: ExportFormat, mode: ExportMode): Promise<{ blob: Blob; filename: string }>
 }
 
 export const realApi: Api = {
@@ -103,8 +138,8 @@ export const realApi: Api = {
   estimate: (profile) => postJson('/api/estimate', { profile }),
   calculate: (profile, signal) => postJson('/api/calculate', { profile }, signal),
   draft: (profile, language) => postJson('/api/draft', { profile, language }),
-  async exportDraft(draft, format) {
-    const res = await request(`/api/export/${format}`, {
+  async exportDraft(draft, format, mode) {
+    const res = await request(`/api/export/${format}?mode=${mode}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(draft),
@@ -113,7 +148,7 @@ export const realApi: Api = {
     const safe = (draft.profile.company_name?.value ? String(draft.profile.company_name.value) : 'draft')
       .replace(/[^\w-]+/g, '_')
       .slice(0, 40)
-    return { blob, filename: filenameFrom(res, `FZulG_draft_${safe}.${format}`) }
+    return { blob, filename: filenameFrom(res, `FZulG_draft_${safe}_${mode}.${format}`) }
   },
 }
 
@@ -133,8 +168,11 @@ export const api: Api = {
   estimate: (p) => getApi().then((a) => a.estimate(p)),
   calculate: (p, s) => getApi().then((a) => a.calculate(p, s)),
   draft: (p, l) => getApi().then((a) => a.draft(p, l)),
-  exportDraft: (d, f) => getApi().then((a) => a.exportDraft(d, f)),
+  exportDraft: (d, f, m) => getApi().then((a) => a.exportDraft(d, f, m)),
 }
 
 export const errorMessage = (e: unknown) =>
   e instanceof Error ? e.message : typeof e === 'string' ? e : 'Something went wrong.'
+
+/** All problems of an error as separate lines (validation errors list each invalid input). */
+export const errorDetails = (e: unknown): string[] => (e instanceof ApiError && e.details.length ? e.details : [errorMessage(e)])

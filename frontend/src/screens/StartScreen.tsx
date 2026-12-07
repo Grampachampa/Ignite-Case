@@ -5,7 +5,8 @@ import { UploadZone } from '../components/UploadZone'
 import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
 import { Card } from '../components/ui/card'
-import { api, errorMessage } from '../lib/api'
+import { ErrorList } from '../components/ErrorList'
+import { api } from '../lib/api'
 import { relativeTime } from '../lib/format'
 import type { StoredDraft } from '../lib/storage'
 import { cn } from '../lib/utils'
@@ -35,7 +36,7 @@ export function StartScreen({
       const resp = await api.extract({ files, text })
       onExtracted(resp)
     } catch (e) {
-      toast.error('Extraction failed', { description: errorMessage(e) })
+      toast.error('Extraction failed', { description: <ErrorList error={e} /> })
     } finally {
       setBusy(false)
     }
@@ -121,7 +122,10 @@ export function StartScreen({
                 className="group flex w-full items-center gap-3 px-4 py-3 text-left first:rounded-t-xl last:rounded-b-xl hover:bg-zinc-50"
               >
                 <div className="min-w-0 flex-1">
-                  <div className="truncate text-sm font-medium text-zinc-900">{s.draft.project_title || 'Untitled project'}</div>
+                  <div className="flex items-center gap-2">
+                    <span className="truncate text-sm font-medium text-zinc-900">{s.draft.project_title || 'Untitled project'}</span>
+                    {s.draft.kind === 'assessment' && <Badge tone="neutral">Assessment</Badge>}
+                  </div>
                   <div className="truncate text-xs text-zinc-500">
                     {String(s.draft.profile.company_name.value ?? 'Unnamed company')} · {relativeTime(s.draft.created_at)}
                   </div>

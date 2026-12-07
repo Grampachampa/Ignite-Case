@@ -19,9 +19,10 @@ def test_merge_from_blank_sets_provenance():
     p = res.profile
     assert p.company_name.source == Source.extracted
     assert p.company_name.estimate_note is None
-    # a value with an estimate_note counts as estimated
-    assert p.annual_revenue_eur.source == Source.estimated
+    # a conversion note keeps the value 'extracted' (it is stated in the source)
+    assert p.annual_revenue_eur.source == Source.extracted
     assert "Converted" in p.annual_revenue_eur.estimate_note
+    assert p.estimated_fields() == []
     assert p.contractor_costs_eur.missing
     assert "contractor_costs_eur" not in res.filled_fields
     assert "company_name" in res.filled_fields
@@ -100,3 +101,67 @@ def test_draft_notes_list_missing_and_estimated(fake_llm):
     assert "Missing value: Company name" in texts
     assert "AI estimate" in texts
     assert draft.eligibility.verdict == "unsure"  # registered_in_germany unknown
+
+
+WEBSITE_REDESIGN = (
+    "We are redesigning our customer website: a new responsive layout built with React and a headless CMS, "
+    "updated branding, faster page loads and an improved checkout flow based on user interviews."
+)
+
+
+def test_routine_project_produces_assessment_memo(full_profile):
+    from fzulg.llm import FakeLLM
+
+    llm = FakeLLM()
+    full_profile.project_description.value = WEBSITE_REDESIGN
+    draft = service.generate_draft(llm, full_profile, "en")
+    assert draft.kind == "assessment"
+    assert draft.eligibility.verdict == "not_eligible"
+    assert draft.assessment.why_not_rd
+    # no claim content and no (illustrative) cost figures
+    assert draft.calculation is None
+    assert draft.rd_activities is None and draft.technical_uncertainty is None
+    assert not any("counted as 0" in n.text or "Eligible costs" in n.text for n in draft.notes)
+    # the screening runs before (and instead of) the claim draft
+    assert [c[0] for c in llm.calls] == ["assess", "generate_memo"]
+    # the description itself is preserved untouched
+    assert draft.profile.project_description.value == WEBSITE_REDESIGN
+
+
+def test_not_registered_in_germany_produces_memo(fake_llm, full_profile):
+    full_profile.registered_in_germany.value = False
+    draft = service.generate_draft(fake_llm, full_profile, "en")
+    assert draft.kind == "assessment"
+    assert "not registered in Germany" in fake_llm.calls[-1][1]["reasons"][0]
+
+
+def test_unsure_produces_claim_with_warning(full_profile):
+    from fzulg.llm import FakeLLM
+
+    llm = FakeLLM(genuine_rd="unsure")
+    draft = service.generate_draft(llm, full_profile, "en")
+    assert draft.kind == "claim"
+    assert draft.eligibility.verdict == "unsure"
+    assert draft.notes[0].text.startswith("R&D character uncertain")
+    assert llm.calls[-1][1]["assessment"].genuine_rd == "unsure"
+
+
+def test_zero_activities_allowed_and_flagged(fake_llm, full_profile):
+    original = fake_llm.generate_draft
+
+    def no_activities(*a, **k):
+        out = original(*a, **k)
+        out.rd_activities.items = []
+        return out
+
+    fake_llm.generate_draft = no_activities
+    draft = service.generate_draft(fake_llm, full_profile, "en")
+    assert draft.kind == "claim" and draft.rd_activities.items == []
+    assert any("No qualifying R&D activities" in n.text for n in draft.notes)
+
+
+def test_refresh_calculation_ignores_client_figures(fake_llm, full_profile):
+    draft = service.generate_draft(fake_llm, full_profile, "en")
+    tampered = draft.model_copy(deep=True)
+    tampered.calculation.tax_credit = 99_999_999
+    assert service.refresh_calculation(tampered).calculation.tax_credit == draft.calculation.tax_credit

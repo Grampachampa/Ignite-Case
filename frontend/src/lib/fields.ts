@@ -133,3 +133,27 @@ export function numValue(p: CompanyProfile, k: FieldKey): number | null {
 }
 
 export const confidenceRank: Record<Confidence, number> = { weak: 0, needs_review: 1, strong: 2 }
+
+/** Holds an AI estimate the consultant has not confirmed yet. */
+export const isUnconfirmedEstimate = (f: FieldValue | undefined) => !!f && !isMissing(f) && f.source === 'estimated'
+
+export function estimatedFields(p: CompanyProfile): FieldKey[] {
+  return FIELD_KEYS.filter((k) => isUnconfirmedEstimate(p[k]))
+}
+
+/** Confirming an estimate makes it a consultant value: source "user", note cleared. */
+export function confirmFields(p: CompanyProfile, keys: readonly FieldKey[]): CompanyProfile {
+  const next = { ...p }
+  for (const k of keys) if (isUnconfirmedEstimate(next[k])) next[k] = { value: next[k].value, source: 'user', estimate_note: null }
+  return next
+}
+
+/** Same inputs (values, sources, notes, claim year), ignoring key order. */
+export function sameProfile(a: CompanyProfile, b: CompanyProfile): boolean {
+  const x = normalizeProfile(a)
+  const y = normalizeProfile(b)
+  return x.claim_year === y.claim_year && FIELD_KEYS.every((k) => JSON.stringify(x[k]) === JSON.stringify(y[k]))
+}
+
+/** Label without the unit suffix, for running text ("Contractor costs" instead of "Contractor costs (EUR)"). */
+export const shortLabel = (label: string) => label.replace(/\s*\((EUR|%)\)\s*$/, '')

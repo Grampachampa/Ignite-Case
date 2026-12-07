@@ -11,15 +11,19 @@ Nothing in here touches the LLM. Rules (simplified, as specified for this tool):
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from .models import (
     COST_FIELDS,
     FIELD_SPECS,
     CompanyProfile,
     CostCalculation,
+    CostScenario,
     Eligibility,
     EligibilityVerdict,
     Language,
     SmeStatus,
+    Source,
     TriState,
 )
 
@@ -33,10 +37,12 @@ SME_MAX_REVENUE = 50_000_000.0
 SME_FIELDS = ("employees", "annual_revenue_eur")
 
 
-def _num(profile: CompanyProfile, key: str) -> float | None:
+def _num(profile: CompanyProfile, key: str, *, include_estimates: bool) -> float | None:
     v = profile.value(key)
     if v is None or isinstance(v, bool):
         return None
+    if not include_estimates and profile.field(key).source == Source.estimated:
+        return None  # unconfirmed AI estimate: not part of the headline figures
     try:
         return float(v)
     except (TypeError, ValueError):
@@ -54,69 +60,116 @@ def sme_status(employees: float | None, revenue: float | None) -> SmeStatus:
     return "sme"
 
 
-def calculate(profile: CompanyProfile) -> CostCalculation:
-    values = {k: _num(profile, k) for k in COST_FIELDS}
-    personnel = values["personnel_costs_eur"] or 0.0
-    contractors = values["contractor_costs_eur"] or 0.0
-    depreciation = values["depreciation_eur"] or 0.0
+@dataclass(frozen=True)
+class _Figures:
+    personnel: float
+    contractors: float
+    depreciation: float
+    contractor_eligible: float
+    before_cap: float
+    cap_applied: bool
+    eligible: float
+    status: SmeStatus
+    rate: float | None
 
+    @property
+    def tax_credit(self) -> float | None:
+        return self.eligible * self.rate if self.rate is not None else None
+
+
+def _figures(profile: CompanyProfile, *, include_estimates: bool) -> _Figures:
+    def num(key: str) -> float | None:
+        return _num(profile, key, include_estimates=include_estimates)
+
+    personnel = num("personnel_costs_eur") or 0.0
+    contractors = num("contractor_costs_eur") or 0.0
+    depreciation = num("depreciation_eur") or 0.0
     contractor_eligible = contractors * CONTRACTOR_SHARE
     before_cap = personnel + contractor_eligible + depreciation
-    cap_applied = before_cap > ELIGIBLE_COST_CAP
-    eligible = min(before_cap, ELIGIBLE_COST_CAP)
+    status = sme_status(num("employees"), num("annual_revenue_eur"))
+    return _Figures(
+        personnel=personnel,
+        contractors=contractors,
+        depreciation=depreciation,
+        contractor_eligible=contractor_eligible,
+        before_cap=before_cap,
+        cap_applied=before_cap > ELIGIBLE_COST_CAP,
+        eligible=min(before_cap, ELIGIBLE_COST_CAP),
+        status=status,
+        rate={"sme": RATE_SME, "not_sme": RATE_STANDARD}.get(status),
+    )
 
-    status = sme_status(_num(profile, "employees"), _num(profile, "annual_revenue_eur"))
-    rate = {"sme": RATE_SME, "not_sme": RATE_STANDARD}.get(status)
 
-    missing = [k for k in COST_FIELDS if values[k] is None]
-    if status == "unknown":
-        missing += [k for k in SME_FIELDS if _num(profile, k) is None]
+def _labels(keys: list[str]) -> str:
+    return ", ".join(FIELD_SPECS[k][1] for k in keys)
+
+
+def calculate(profile: CompanyProfile) -> CostCalculation:
+    """Headline figures from confirmed values only; unconfirmed AI estimates feed ``scenario``."""
+    f = _figures(profile, include_estimates=False)
 
     relevant = (*COST_FIELDS, *SME_FIELDS)
     estimated = [k for k in profile.estimated_fields() if k in relevant]
+    missing_costs = [k for k in COST_FIELDS if profile.field(k).missing]
+    missing = list(missing_costs)
+    if f.status == "unknown":
+        missing += [k for k in SME_FIELDS if profile.field(k).missing]
+
+    scenario = None
+    if estimated:
+        s = _figures(profile, include_estimates=True)
+        scenario = CostScenario(
+            eligible_costs=s.eligible,
+            cap_applied=s.cap_applied,
+            sme_status=s.status,
+            rate=s.rate,
+            tax_credit=s.tax_credit,
+            tax_credit_if_sme=s.eligible * RATE_SME,
+            tax_credit_if_not_sme=s.eligible * RATE_STANDARD,
+        )
 
     warnings: list[str] = []
-    if cap_applied:
+    if f.cap_applied:
         warnings.append(
-            f"Eligible costs of EUR {before_cap:,.0f} exceed the annual cap; capped at EUR {ELIGIBLE_COST_CAP:,.0f}."
+            f"Eligible costs of EUR {f.before_cap:,.0f} exceed the annual cap; capped at EUR {ELIGIBLE_COST_CAP:,.0f}."
         )
-    if status == "unknown":
+    if f.status == "unknown":
         warnings.append("SME status could not be determined; both the 25% and 35% outcomes are shown.")
-    missing_costs = [k for k in COST_FIELDS if values[k] is None]
     if missing_costs:
-        labels = ", ".join(FIELD_SPECS[k][1] for k in missing_costs)
-        warnings.append(f"Missing cost inputs counted as 0: {labels}.")
-    if eligible == 0:
+        warnings.append(f"Missing cost inputs counted as 0: {_labels(missing_costs)}.")
+    if estimated:
+        warnings.append(
+            f"Unconfirmed AI estimates are excluded from the figures until confirmed: {_labels(estimated)}."
+        )
+    if f.eligible == 0:
         warnings.append("Eligible costs are zero — no tax credit can be computed.")
 
     if missing_costs:
         confidence, reason = "weak", "One or more cost components are missing and were counted as 0."
-    elif estimated or status == "unknown":
-        parts = []
-        if estimated:
-            parts.append("some inputs are AI estimates")
-        if status == "unknown":
-            parts.append("SME status is undetermined")
-        confidence, reason = "needs_review", "Calculation is complete, but " + " and ".join(parts) + "."
+    elif any(k in COST_FIELDS for k in estimated):
+        confidence, reason = "weak", "Some cost components are unconfirmed AI estimates and are not yet counted."
+    elif estimated or f.status == "unknown":
+        confidence, reason = "needs_review", "Costs are complete, but SME status depends on unconfirmed or missing figures."
     else:
-        confidence, reason = "strong", "All inputs were provided or extracted from source documents."
+        confidence, reason = "strong", "All inputs were provided by the consultant or stated in source documents."
 
     return CostCalculation(
-        personnel_costs=personnel,
-        contractor_costs=contractors,
-        contractor_eligible=contractor_eligible,
-        depreciation=depreciation,
-        eligible_before_cap=before_cap,
+        personnel_costs=f.personnel,
+        contractor_costs=f.contractors,
+        contractor_eligible=f.contractor_eligible,
+        depreciation=f.depreciation,
+        eligible_before_cap=f.before_cap,
         cap=ELIGIBLE_COST_CAP,
-        cap_applied=cap_applied,
-        eligible_costs=eligible,
-        sme_status=status,
-        rate=rate,
-        tax_credit=eligible * rate if rate is not None else None,
-        tax_credit_if_sme=eligible * RATE_SME,
-        tax_credit_if_not_sme=eligible * RATE_STANDARD,
+        cap_applied=f.cap_applied,
+        eligible_costs=f.eligible,
+        sme_status=f.status,
+        rate=f.rate,
+        tax_credit=f.tax_credit,
+        tax_credit_if_sme=f.eligible * RATE_SME,
+        tax_credit_if_not_sme=f.eligible * RATE_STANDARD,
         missing_inputs=missing,
         estimated_inputs=estimated,
+        scenario=scenario,
         warnings=warnings,
         confidence=confidence,
         confidence_reason=reason,

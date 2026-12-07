@@ -1,4 +1,4 @@
-import { CheckCircle2, CircleHelp, Eye, FileClock, Pencil, RotateCcw, Trash2, XCircle } from 'lucide-react'
+import { CheckCircle2, CircleHelp, Eye, FileClock, FileSearch, Pencil, RotateCcw, Trash2, XCircle } from 'lucide-react'
 import { formatDate } from '../lib/format'
 import type { StoredDraft } from '../lib/storage'
 import { cn } from '../lib/utils'
@@ -74,6 +74,11 @@ export function HistoryDrawer({
                     <Badge tone="neutral" className="uppercase">
                       {d.language}
                     </Badge>
+                    {d.kind === 'assessment' && (
+                      <Badge tone="neutral">
+                        <FileSearch className="size-3" /> Assessment
+                      </Badge>
+                    )}
                     <Badge tone={v.tone}>
                       {v.icon} {v.label}
                     </Badge>

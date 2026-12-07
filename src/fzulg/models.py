@@ -10,12 +10,13 @@ Two families of models live here:
 
 from __future__ import annotations
 
+import math
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Literal
 from uuid import uuid4
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 # ---------------------------------------------------------------------------
 # Enums / literals
@@ -26,8 +27,8 @@ class Source(str, Enum):
     """Where a field value came from."""
 
     user = "user"
-    extracted = "extracted"  # stated in an uploaded document / pasted text
-    estimated = "estimated"  # inferred by the LLM; see ``estimate_note``
+    extracted = "extracted"  # stated in a source; estimate_note may document a conversion/derivation
+    estimated = "estimated"  # unconfirmed LLM estimate; excluded from headline figures until confirmed
 
 
 Language = Literal["en", "de"]
@@ -68,6 +69,7 @@ FIELD_SPECS: dict[str, tuple[type, str]] = {
 }
 FIELD_KEYS: tuple[str, ...] = tuple(FIELD_SPECS)
 COST_FIELDS: tuple[str, ...] = ("personnel_costs_eur", "contractor_costs_eur", "depreciation_eur")
+PERCENT_FIELDS: tuple[str, ...] = ("project_time_share_pct",)
 
 
 class CompanyProfile(BaseModel):
@@ -95,7 +97,41 @@ class CompanyProfile(BaseModel):
         return [k for k in FIELD_KEYS if self.field(k).missing]
 
     def estimated_fields(self) -> list[str]:
+        """Fields holding an AI estimate the consultant has not confirmed (confirming makes them ``user``)."""
         return [k for k in FIELD_KEYS if not self.field(k).missing and self.field(k).source == Source.estimated]
+
+    @model_validator(mode="after")
+    def _validate_values(self) -> CompanyProfile:
+        """Server-side boundary: every value must match its field's type and range."""
+        errors: list[str] = []
+        for key in FIELD_KEYS:
+            f = self.field(key)
+            if f.missing:
+                continue
+            typ, label = FIELD_SPECS[key]
+            v = f.value
+            if typ is bool:
+                if not isinstance(v, bool):
+                    errors.append(f"{label} must be true or false")
+            elif typ is str:
+                if not isinstance(v, str):
+                    errors.append(f"{label} must be text")
+            elif isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+                errors.append(f"{label} must be a number")
+            elif v < 0:
+                errors.append(f"{label} must not be negative")
+            elif key in PERCENT_FIELDS and v > 100:
+                errors.append(f"{label} must be between 0 and 100")
+            elif typ is int:
+                if not float(v).is_integer():
+                    errors.append(f"{label} must be a whole number")
+                else:
+                    f.value = int(v)
+            else:
+                f.value = float(v)
+        if errors:
+            raise ValueError("; ".join(errors))
+        return self
 
 
 # ---------------------------------------------------------------------------
@@ -103,7 +139,24 @@ class CompanyProfile(BaseModel):
 # ---------------------------------------------------------------------------
 
 
+class CostScenario(BaseModel):
+    """Outcome if all unconfirmed AI estimates turn out to be right. Never part of the claim figures."""
+
+    eligible_costs: float
+    cap_applied: bool
+    sme_status: SmeStatus
+    rate: float | None
+    tax_credit: float | None
+    tax_credit_if_sme: float
+    tax_credit_if_not_sme: float
+
+
 class CostCalculation(BaseModel):
+    """Headline figures use only consultant-entered and extracted values.
+
+    Unconfirmed AI estimates are excluded (treated like missing values) and only feed ``scenario``.
+    """
+
     personnel_costs: float
     contractor_costs: float
     contractor_eligible: float  # 70 % of contractor costs
@@ -120,7 +173,10 @@ class CostCalculation(BaseModel):
     # Missing calc-relevant field keys: cost fields (counted as 0) and, only when SME status is
     # unknown, employees / annual_revenue_eur (which make SME status undeterminable).
     missing_inputs: list[str]
-    estimated_inputs: list[str]  # field keys relevant to the calc that are estimated
+    # Calc-relevant fields holding *unconfirmed* AI estimates. They are excluded from the headline
+    # figures above (costs counted as 0, size figures ignored) and only used in ``scenario``.
+    estimated_inputs: list[str]
+    scenario: CostScenario | None = None  # present iff estimated_inputs is non-empty
     warnings: list[str]
     confidence: Confidence
     confidence_reason: str
@@ -188,23 +244,43 @@ class RDActivity(BaseModel):
 
 
 class LLMActivities(BaseModel):
-    items: list[RDActivity]
+    items: list[RDActivity] = Field(
+        description="Only activities that genuinely qualify as R&D. May be empty if none qualify."
+    )
     confidence: Confidence
     confidence_reason: str
 
 
 class LLMRDAssessment(BaseModel):
-    genuine_rd: TriState = Field(description="Does this look like genuine R&D rather than routine engineering?")
-    reasoning: str
+    """First LLM step: is this R&D at all? Decides between a claim draft and an assessment memo."""
+
+    genuine_rd: TriState = Field(
+        description="yes: genuine R&D; no: routine engineering / customisation / known solutions; "
+        "unsure: the facts are too thin to tell"
+    )
+    reasoning: str = Field(description="2-4 sentences, specific to this project")
 
 
 class LLMDraftOutput(BaseModel):
+    """Claim draft (assessment was yes / unsure)."""
+
     project_title: str
     project_summary: LLMSection
     technical_uncertainty: LLMSection
     rd_activities: LLMActivities
-    rd_assessment: LLMRDAssessment
     notes: list[str] = Field(description="Things the consultant should verify: vague or unclear descriptions, gaps, risks")
+
+
+class LLMAssessmentMemo(BaseModel):
+    """Assessment memo (the project does not support a claim)."""
+
+    project_title: str
+    project_summary: str = Field(description="Neutral 1-paragraph summary of the described project")
+    why_not_rd: str = Field(description="Short explanation why the facts do not support an R&D claim")
+    what_would_change: list[str] = Field(
+        description="Concrete facts or project aspects that, if present, could change the assessment. May be empty."
+    )
+    notes: list[str] = Field(description="Other points the consultant should check")
 
 
 # ---------------------------------------------------------------------------
@@ -229,16 +305,34 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+class AssessmentMemo(BaseModel):
+    why_not_rd: str
+    what_would_change: list[str]
+
+
+DraftKind = Literal["claim", "assessment"]
+ExportMode = Literal["review", "clean"]
+
+
 class Draft(BaseModel):
+    """A generated document.
+
+    ``kind == "claim"``: technical_uncertainty, rd_activities and calculation are set, assessment is None.
+    ``kind == "assessment"`` (not eligible): assessment is set; technical_uncertainty, rd_activities and
+    calculation are None — no claim content and no cost figures.
+    """
+
     id: str = Field(default_factory=lambda: uuid4().hex)
     created_at: str = Field(default_factory=_now)
+    kind: DraftKind = "claim"
     language: Language = "en"
     profile: CompanyProfile
     project_title: str
     project_summary: LLMSection
-    technical_uncertainty: LLMSection
-    rd_activities: LLMActivities
-    calculation: CostCalculation
+    technical_uncertainty: LLMSection | None = None
+    rd_activities: LLMActivities | None = None
+    calculation: CostCalculation | None = None
+    assessment: AssessmentMemo | None = None
     eligibility: Eligibility
     notes: list[Note]
 

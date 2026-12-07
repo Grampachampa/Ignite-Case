@@ -6,8 +6,9 @@ import re
 import unicodedata
 from datetime import date
 
-from fzulg.models import Draft
+from fzulg.models import Draft, ExportMode
 
+from .context import normalise_mode
 from .formatting import parse_date
 
 _TRANSLIT = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "Ä": "Ae", "Ö": "Oe", "Ü": "Ue", "ß": "ss"})
@@ -19,10 +20,14 @@ def _slug(text: str, max_len: int = 60) -> str:
     return text[:max_len].rstrip("-")
 
 
-def export_filename(draft: Draft, ext: str) -> str:
-    """e.g. ``FZulG-Draft_Beispiel-Robotik-GmbH_2026-12-07.pdf`` (ASCII only)."""
+def export_filename(draft: Draft, ext: str, mode: ExportMode = "review") -> str:
+    """e.g. ``FZulG-Draft_Beispiel-Robotik-GmbH_2026-12-07_review.pdf`` (ASCII only).
+
+    Assessment memos use the prefix ``FZulG-Assessment``.
+    """
     company = draft.profile.value("company_name")
     slug = _slug(str(company)) if company is not None else ""
     d = parse_date(draft.created_at) or date.today()
     ext = re.sub(r"[^A-Za-z0-9]", "", ext.lstrip(".")).lower() or "bin"
-    return f"FZulG-Draft_{slug or 'Unknown-Company'}_{d.isoformat()}.{ext}"
+    prefix = "FZulG-Assessment" if draft.kind == "assessment" else "FZulG-Draft"
+    return f"{prefix}_{slug or 'Unknown-Company'}_{d.isoformat()}_{normalise_mode(mode)}.{ext}"

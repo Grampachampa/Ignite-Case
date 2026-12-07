@@ -2,209 +2,197 @@
 
 Every heading, label and fixed sentence of the exported document lives here so the
 HTML and DOCX renderers stay language-agnostic. ``labels(lang)`` returns the dictionary
-for ``draft.language`` (falling back to English for anything unexpected).
+for ``draft.language`` (falling back to English for anything unexpected). Values with
+``{placeholders}`` are filled with ``str.format`` in ``context.py``.
 """
 
 from __future__ import annotations
 
+import re
+
 from fzulg.models import FIELD_SPECS
 
 EN: dict[str, str] = {
-    # Header
-    "doc_title": "BSFZ Application Draft",
-    "doc_subtitle": "Research allowance (Forschungszulagengesetz, FZulG)",
-    "company": "Company",
-    "claim_year": "Claim year",
-    "claim_year_current": "Current year",
-    "claim_year_past": "Previous year (within last 4 years)",
-    "generated": "Generated on",
-    "disclaimer_title": "Draft — not tax advice",
-    "disclaimer": (
-        "This draft was generated with AI assistance. It is not tax advice. All content, "
-        "figures and assessments must be verified by a qualified consultant before "
-        "submission to the BSFZ."
-    ),
-    "review_hint": (
-        "Internal review copy: the confidence ratings next to the section headings are for "
-        "the consultant and are not part of the application."
-    ),
+    # Header / footer
+    "eyebrow_claim": "BSFZ application draft",
+    "eyebrow_assessment": "Preliminary assessment",
+    "review_copy": "Review copy",
+    "claim_year_current": "Claim year {year}",
+    "claim_year_current_plain": "Claim year: current year",
+    "claim_year_past_range": "Claim year: previous year ({start}–{end})",
+    "claim_year_past": "Claim year: previous year (within the last 4 years)",
+    "footer_disclaimer": "Draft prepared with AI assistance — not tax advice",
+    "page": "Page",
+    "of": "of",
+    "comment_author": "FZulG Assistant",
+    "rd_unsure_title": "R&D character uncertain",
+    "rd_unsure_text": "The facts are too thin to judge whether this is R&D. See review notes.",
     # Sections
-    "sec_summary": "Project title and summary",
+    "sec_summary": "Project summary",
     "sec_uncertainty": "Statement of technical uncertainty",
     "sec_activities": "Qualifying R&D activities",
-    "sec_costs": "Estimated eligible costs and indicative tax credit",
-    "sec_eligibility": "Eligibility assessment",
-    "sec_notes": "Notes for the consultant",
-    "sec_appendix": "Appendix: Input data",
-    "project_title": "Project title",
+    "sec_costs": "Eligible costs and indicative tax credit",
+    "sec_assessment": "Assessment",
+    "sec_what_would_change": "What could change the assessment",
     "no_content": "No content.",
+    "no_activities": "No qualifying activities identified.",
+    "no_change_items": "No specific points identified.",
+    "not_registered": (
+        "The company is not registered in Germany. The research allowance requires the applicant "
+        "to be taxable in Germany."
+    ),
     # Confidence
-    "confidence": "Confidence",
     "conf_strong": "Strong",
     "conf_needs_review": "Needs review",
     "conf_weak": "Weak",
     # Activities
     "col_activity": "Activity",
     "col_description": "Description",
-    "col_maps_to": "Maps to",
-    "no_activities": "No R&D activities were identified.",
+    "col_maps_to": "Addresses",
     # Costs
     "col_item": "Item",
-    "col_amount": "Amount",
+    "col_amount": "EUR",
     "row_personnel": "R&D personnel costs",
-    "row_contractor": "Contractor costs",
-    "row_contractor_eligible": "Eligible share of contractor costs (70%)",
+    "row_contractor": "Contractor costs (70% eligible)",
+    "row_contractor_of": "Contractor costs: 70% of {amount}",
     "row_depreciation": "Depreciation of R&D equipment",
     "row_before_cap": "Eligible costs before cap",
-    "row_cap": "Cap (maximum assessment basis per year)",
-    "cap_applied": "applied",
-    "cap_not_applied": "not applied",
-    "row_eligible": "Eligible costs (assessment basis)",
-    "row_sme": "SME status",
+    "row_cap": "Annual cap of {cap} applied",
+    "row_eligible": "Eligible costs",
+    "row_rate": "Funding rate ({sme})",
+    "row_rate_plain": "Funding rate",
     "sme_sme": "SME",
-    "sme_not_sme": "Not an SME",
-    "sme_unknown": "Unknown",
-    "row_rate": "Funding rate",
+    "sme_not_sme": "non-SME",
+    "sme_unknown": "SME status unknown",
+    "rate_unknown": "25% or 35%",
     "row_credit": "Indicative tax credit",
     "row_credit_if_sme": "Indicative tax credit if SME (35%)",
-    "row_credit_if_not_sme": "Indicative tax credit if not an SME (25%)",
-    "rate_unknown": "25% or 35% (see below)",
-    "sme_unknown_note": (
-        "SME status could not be determined from the available data (an SME has fewer than "
-        "250 employees and annual revenue of at most EUR 50 million). Both possible results "
-        "are shown."
-    ),
-    "formula_label": "Formula",
+    "row_credit_if_not_sme": "Indicative tax credit if non-SME (25%)",
     "formula": (
         "Eligible costs = personnel costs + 70% × contractor costs + depreciation, capped at "
-        "EUR 12,000,000 per year. Tax credit = 25% of eligible costs (35% for SMEs)."
+        "EUR 12,000,000 per year. Tax credit = 25% of eligible costs, 35% for SMEs."
     ),
-    "missing_title": "Missing inputs",
-    "missing_intro": "The following inputs are missing and were counted as 0:",
-    "estimated_title": "Estimated inputs",
-    "estimated_intro": "The following inputs are estimates, not confirmed figures:",
-    "calc_warnings_title": "Calculation warnings",
-    # Eligibility
-    "eligibility_hint": (
-        "Naive preliminary assessment, combining registration in Germany with an AI judgement "
-        "of whether the project is genuine R&D rather than routine engineering. It does not "
-        "replace a review against the FZulG criteria."
+    "sme_unknown_note": (
+        "SME status could not be determined (SME: fewer than 250 employees and annual revenue of "
+        "at most EUR 50 million), so both rates are shown."
     ),
+    # Cost margin remarks (review copy only)
+    "est_excluded_one": "Excludes 1 unconfirmed AI estimate: {fields}.",
+    "est_excluded_many": "Excludes {n} unconfirmed AI estimates: {fields}.",
+    "scenario": "If confirmed: tax credit {credit} (eligible costs {eligible}).",
+    "scenario_unknown": "If confirmed: tax credit {sme} (SME) or {not_sme} (non-SME).",
+    "missing_costs": "Missing, counted as 0: {fields}.",
+    "sme_missing": "SME status unknown — missing: {fields}.",
+    # Review appendix
+    "appendix_title": "Internal review — not part of the application",
+    "sub_eligibility": "Eligibility assessment",
+    "sub_notes": "Consultant notes",
+    "sub_inputs": "Input data",
     "verdict": "Preliminary verdict",
     "verdict_eligible": "Likely eligible",
     "verdict_not_eligible": "Likely not eligible",
     "verdict_unsure": "Unclear",
     "registered_in_germany": "Registered in Germany",
     "genuine_rd": "Genuine R&D (not routine engineering)",
-    "reasoning": "Reasoning",
     "tri_yes": "Yes",
     "tri_no": "No",
     "tri_unsure": "Unsure",
-    # Notes
     "no_notes": "No notes.",
     "note_warning": "Warning",
     "note_info": "Info",
     "origin_system": "System",
     "origin_llm": "AI",
-    # Appendix
     "col_field": "Field",
     "col_value": "Value",
     "col_source": "Source",
-    "col_note": "Estimate note",
-    "src_user": "Entered by user",
-    "src_extracted": "Extracted from document",
-    "src_estimated": "Estimated",
+    "estimate_note": "Estimate",
+    "src_user": "Consultant",
+    "src_extracted": "Document",
+    "src_estimated": "AI estimate",
     "src_missing": "Missing",
     "yes": "Yes",
     "no": "No",
-    # Footer
-    "page": "Page",
-    "of": "of",
 }
 
 DE: dict[str, str] = {
-    "doc_title": "Entwurf BSFZ-Antrag",
-    "doc_subtitle": "Forschungszulage (Forschungszulagengesetz, FZulG)",
-    "company": "Unternehmen",
-    "claim_year": "Antragsjahr",
-    "claim_year_current": "Laufendes Jahr",
-    "claim_year_past": "Vorjahr (innerhalb der letzten 4 Jahre)",
-    "generated": "Erstellt am",
-    "disclaimer_title": "Entwurf — keine Steuerberatung",
-    "disclaimer": (
-        "Dieser Entwurf wurde mit KI-Unterstützung erstellt. Er stellt keine Steuerberatung "
-        "dar. Alle Inhalte, Zahlen und Einschätzungen müssen vor der Einreichung bei der BSFZ "
-        "von einer fachkundigen Beraterin bzw. einem fachkundigen Berater geprüft werden."
+    "eyebrow_claim": "Entwurf BSFZ-Antrag",
+    "eyebrow_assessment": "Vorläufige Einschätzung",
+    "review_copy": "Prüffassung",
+    "claim_year_current": "Antragsjahr {year}",
+    "claim_year_current_plain": "Antragsjahr: laufendes Jahr",
+    "claim_year_past_range": "Antragsjahr: Vorjahr ({start}–{end})",
+    "claim_year_past": "Antragsjahr: Vorjahr (innerhalb der letzten 4 Jahre)",
+    "footer_disclaimer": "Mit KI-Unterstützung erstellter Entwurf — keine Steuerberatung",
+    "page": "Seite",
+    "of": "von",
+    "comment_author": "FZulG-Assistent",
+    "rd_unsure_title": "FuE-Charakter unklar",
+    "rd_unsure_text": (
+        "Die Angaben reichen nicht aus, um zu beurteilen, ob es sich um FuE handelt. "
+        "Siehe Prüfhinweise."
     ),
-    "review_hint": (
-        "Interne Prüffassung: Die Konfidenzbewertungen neben den Abschnittsüberschriften "
-        "dienen der Beratung und sind nicht Teil des Antrags."
-    ),
-    "sec_summary": "Projekttitel und Zusammenfassung",
+    "sec_summary": "Projektzusammenfassung",
     "sec_uncertainty": "Darstellung der technischen Unsicherheit",
     "sec_activities": "Förderfähige FuE-Tätigkeiten",
-    "sec_costs": "Geschätzte förderfähige Kosten und voraussichtliche Forschungszulage",
-    "sec_eligibility": "Einschätzung der Förderfähigkeit",
-    "sec_notes": "Hinweise für die Beratung",
-    "sec_appendix": "Anhang: Eingabedaten",
-    "project_title": "Projekttitel",
+    "sec_costs": "Förderfähige Kosten und voraussichtliche Forschungszulage",
+    "sec_assessment": "Einschätzung",
+    "sec_what_would_change": "Was die Einschätzung ändern könnte",
     "no_content": "Kein Inhalt.",
-    "confidence": "Konfidenz",
+    "no_activities": "Keine förderfähigen Tätigkeiten identifiziert.",
+    "no_change_items": "Keine konkreten Punkte identifiziert.",
+    "not_registered": (
+        "Das Unternehmen ist nicht in Deutschland ansässig. Die Forschungszulage setzt eine "
+        "Steuerpflicht in Deutschland voraus."
+    ),
     "conf_strong": "Belastbar",
     "conf_needs_review": "Prüfen",
     "conf_weak": "Schwach",
     "col_activity": "Tätigkeit",
     "col_description": "Beschreibung",
-    "col_maps_to": "Bezug zum Projekt",
-    "no_activities": "Es wurden keine FuE-Tätigkeiten identifiziert.",
+    "col_maps_to": "Bezug",
     "col_item": "Position",
-    "col_amount": "Betrag",
+    "col_amount": "€",
     "row_personnel": "FuE-Personalkosten",
-    "row_contractor": "Kosten für Auftragsforschung",
-    "row_contractor_eligible": "Förderfähiger Anteil Auftragsforschung (70 %)",
+    "row_contractor": "Auftragsforschung (zu 70 % förderfähig)",
+    "row_contractor_of": "Auftragsforschung: 70 % von {amount}",
     "row_depreciation": "Abschreibungen auf FuE-Wirtschaftsgüter",
     "row_before_cap": "Förderfähige Kosten vor Höchstbetrag",
-    "row_cap": "Höchstbetrag der Bemessungsgrundlage pro Jahr",
-    "cap_applied": "angewendet",
-    "cap_not_applied": "nicht angewendet",
-    "row_eligible": "Förderfähige Kosten (Bemessungsgrundlage)",
-    "row_sme": "KMU-Status",
+    "row_cap": "Höchstbetrag von {cap} angewendet",
+    "row_eligible": "Förderfähige Kosten",
+    "row_rate": "Fördersatz ({sme})",
+    "row_rate_plain": "Fördersatz",
     "sme_sme": "KMU",
-    "sme_not_sme": "Kein KMU",
-    "sme_unknown": "Unbekannt",
-    "row_rate": "Fördersatz",
+    "sme_not_sme": "kein KMU",
+    "sme_unknown": "KMU-Status unbekannt",
+    "rate_unknown": "25 % oder 35 %",
     "row_credit": "Voraussichtliche Forschungszulage",
     "row_credit_if_sme": "Voraussichtliche Forschungszulage als KMU (35 %)",
     "row_credit_if_not_sme": "Voraussichtliche Forschungszulage ohne KMU-Status (25 %)",
-    "rate_unknown": "25 % oder 35 % (siehe unten)",
-    "sme_unknown_note": (
-        "Der KMU-Status konnte aus den vorliegenden Daten nicht bestimmt werden (KMU: weniger "
-        "als 250 Beschäftigte und Jahresumsatz von höchstens 50 Mio. €). Beide möglichen "
-        "Ergebnisse werden angezeigt."
-    ),
-    "formula_label": "Formel",
     "formula": (
         "Förderfähige Kosten = Personalkosten + 70 % × Auftragsforschung + Abschreibungen, "
-        "höchstens 12.000.000 € pro Jahr. Forschungszulage = 25 % der förderfähigen Kosten "
-        "(35 % für KMU)."
+        "höchstens 12.000.000 € pro Jahr. Forschungszulage = 25 % der förderfähigen Kosten, "
+        "35 % für KMU."
     ),
-    "missing_title": "Fehlende Angaben",
-    "missing_intro": "Folgende Angaben fehlen und wurden mit 0 angesetzt:",
-    "estimated_title": "Geschätzte Angaben",
-    "estimated_intro": "Folgende Angaben sind Schätzungen, keine bestätigten Werte:",
-    "calc_warnings_title": "Hinweise zur Berechnung",
-    "eligibility_hint": (
-        "Vereinfachte vorläufige Einschätzung auf Basis des Sitzes in Deutschland und einer "
-        "KI-Einschätzung, ob es sich um echte FuE statt Routineentwicklung handelt. Sie ersetzt "
-        "keine Prüfung anhand der Kriterien des FZulG."
+    "sme_unknown_note": (
+        "Der KMU-Status ließ sich nicht bestimmen (KMU: weniger als 250 Beschäftigte und "
+        "Jahresumsatz von höchstens 50 Mio. €), daher werden beide Sätze gezeigt."
     ),
+    "est_excluded_one": "Ohne 1 unbestätigte KI-Schätzung: {fields}.",
+    "est_excluded_many": "Ohne {n} unbestätigte KI-Schätzungen: {fields}.",
+    "scenario": "Falls bestätigt: Forschungszulage {credit} (förderfähige Kosten {eligible}).",
+    "scenario_unknown": "Falls bestätigt: Forschungszulage {sme} (KMU) oder {not_sme} (kein KMU).",
+    "missing_costs": "Fehlt, mit 0 angesetzt: {fields}.",
+    "sme_missing": "KMU-Status unbekannt — es fehlt: {fields}.",
+    "appendix_title": "Interne Prüfung — nicht Teil des Antrags",
+    "sub_eligibility": "Einschätzung der Förderfähigkeit",
+    "sub_notes": "Hinweise für die Beratung",
+    "sub_inputs": "Eingabedaten",
     "verdict": "Vorläufiges Ergebnis",
     "verdict_eligible": "Voraussichtlich förderfähig",
     "verdict_not_eligible": "Voraussichtlich nicht förderfähig",
     "verdict_unsure": "Unklar",
-    "registered_in_germany": "In Deutschland registriert",
+    "registered_in_germany": "In Deutschland ansässig",
     "genuine_rd": "Echte FuE (keine Routineentwicklung)",
-    "reasoning": "Begründung",
     "tri_yes": "Ja",
     "tri_no": "Nein",
     "tri_unsure": "Unklar",
@@ -216,24 +204,36 @@ DE: dict[str, str] = {
     "col_field": "Feld",
     "col_value": "Wert",
     "col_source": "Quelle",
-    "col_note": "Hinweis zur Schätzung",
-    "src_user": "Nutzereingabe",
-    "src_extracted": "Aus Dokument übernommen",
-    "src_estimated": "Geschätzt",
+    "estimate_note": "Schätzung",
+    "src_user": "Beratung",
+    "src_extracted": "Dokument",
+    "src_estimated": "KI-Schätzung",
     "src_missing": "Fehlt",
     "yes": "Ja",
     "no": "Nein",
-    "page": "Seite",
-    "of": "von",
 }
 
 assert EN.keys() == DE.keys(), "en/de label sets must match"
+
+
+def _keep_units_together(table: dict[str, str]) -> dict[str, str]:
+    """Non-breaking space between numbers and units ("25 %", "12.000.000 €", "EUR 12,000,000")."""
+    out = {}
+    for key, text in table.items():
+        text = re.sub(r"(?<=\d) (?=%|€|Mio\.)", "\u00a0", text)
+        text = re.sub(r"(?<=Mio\.) (?=€)", "\u00a0", text)
+        out[key] = re.sub(r"EUR (?=\d)", "EUR\u00a0", text)
+    return out
+
+
+EN = _keep_units_together(EN)
+DE = _keep_units_together(DE)
 
 FIELD_LABELS: dict[str, dict[str, str]] = {
     "en": {key: label for key, (_type, label) in FIELD_SPECS.items()},
     "de": {
         "company_name": "Name des Unternehmens",
-        "registered_in_germany": "In Deutschland registriert",
+        "registered_in_germany": "In Deutschland ansässig",
         "company_activity": "Tätigkeit des Unternehmens",
         "employees": "Anzahl Beschäftigte",
         "annual_revenue_eur": "Jahresumsatz (EUR)",
