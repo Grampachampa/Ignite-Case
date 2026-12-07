@@ -36,8 +36,8 @@ Export filenames carry the mode: `..._review.pdf`, `..._clean.docx`.
 
 ## Layout
 
-- **Page (PDF)**: A4. Review copy: main text column ~115 mm + right margin column ~45 mm
-  for notes. Clean copy: single column, ~150 mm max width, centred.
+- **Page (PDF)**: A4. Review copy: 174 mm text block = main column ~122 mm + 8 mm gutter +
+  44 mm note column. Clean copy: single column, 150 mm, centred.
 - **Header block**: small uppercase label ("BSFZ application draft" / "Preliminary
   assessment"), the project title as H1, then one muted metadata line:
   `Company · Claim year · Date`. No boxes.
@@ -68,10 +68,11 @@ margin note, below the confidence line.
 **Claim draft** (`kind == "claim"`):
 1. Project summary
 2. Statement of technical uncertainty
-3. Qualifying R&D activities (table; if empty: one sentence "No qualifying activities identified.")
+3. Proposed R&D activities (work-package table; if empty: one sentence "No qualifying activities identified.")
 4. Eligible costs and indicative tax credit (confirmed figures)
 — Review appendix (review copy only, starts on a new page, titled "Internal review — not part
-of the application"): eligibility assessment, consultant notes (warnings first), input data.
+of the application"): eligibility assessment, consultant notes (warnings first), input data (each
+field with its source, verified quote and estimate or conversion note).
 
 If `eligibility.genuine_rd == "unsure"`, the review copy shows one callout under the header:
 "R&D character uncertain — the facts are too thin to judge whether this is R&D. See review notes."
