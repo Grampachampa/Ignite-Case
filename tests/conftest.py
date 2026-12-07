@@ -13,6 +13,13 @@ from fzulg.models import CompanyProfile, FieldValue, Source
 CURRENT_YEAR = date.today().year
 
 
+@pytest.fixture(autouse=True)
+def _auth_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Run tests without sign-in, even if a developer's .env turns it on (tests that need it set it)."""
+    monkeypatch.delenv("FZULG_REQUIRE_AUTH", raising=False)
+    monkeypatch.delenv("K_SERVICE", raising=False)
+
+
 @pytest.fixture
 def fake_llm() -> FakeLLM:
     return FakeLLM()
