@@ -2,18 +2,21 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Callable, Literal, TypeVar
 
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 
 from . import intake, service
+from .access import FirebaseWebConfig, ReviewerAccess, require_reviewer, reviewer_access
 from .calc import calculate
 from .llm import LLMClient, LLMError, SourceDocument, create_llm, llm_mode
 from .models import (
@@ -34,7 +37,20 @@ MAX_FILES = 10
 MAX_TEXT_CHARS = 200_000
 FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 
-app = FastAPI(title="FZulG Draft Assistant")
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    reviewer_access()
+    yield
+
+
+app = FastAPI(title="FZulG Draft Assistant", lifespan=lifespan)
+review_api = APIRouter(prefix="/api", dependencies=[Depends(require_reviewer)])
+
+
+@app.get("/auth/config")
+def auth_config(access: Annotated[ReviewerAccess | None, Depends(reviewer_access)]) -> dict[str, FirebaseWebConfig | None]:
+    """Expose the Firebase browser configuration used on the sign-in page."""
+    return {"firebase": access.firebase if access else None}
 
 
 @lru_cache
@@ -81,12 +97,12 @@ def _llm_errors(fn: Callable[[], T]) -> T:
         raise HTTPException(503, str(e)) from e
 
 
-@app.get("/api/health")
+@review_api.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok", "llm_mode": llm_mode()}
 
 
-@app.post("/api/extract")
+@review_api.post("/extract")
 async def extract(
     llm: LLM,
     files: Annotated[list[UploadFile], File()] = [],  # noqa: B006 - FastAPI default
@@ -107,17 +123,17 @@ async def extract(
     return await run_in_threadpool(_llm_errors, lambda: intake.extract(llm, docs, text, known))
 
 
-@app.post("/api/estimate")
+@review_api.post("/estimate")
 def estimate(req: ProfileRequest, llm: LLM) -> ExtractResponse:
     return _llm_errors(lambda: intake.estimate(llm, req.profile))
 
 
-@app.post("/api/calculate")
+@review_api.post("/calculate")
 def calc(req: ProfileRequest) -> CostCalculation:
     return calculate(req.profile)
 
 
-@app.post("/api/draft")
+@review_api.post("/draft")
 def draft(req: DraftRequest, llm: LLM) -> Draft:
     try:
         return _llm_errors(lambda: service.generate_draft(llm, req.profile, req.language))
@@ -125,7 +141,7 @@ def draft(req: DraftRequest, llm: LLM) -> Draft:
         raise HTTPException(422, str(e)) from e
 
 
-@app.post("/api/export/{fmt}")
+@review_api.post("/export/{fmt}")
 def export(fmt: Literal["pdf", "docx"], draft: Draft, mode: ExportMode = "review") -> Response:
     """Export a (possibly consultant-edited) draft. Cost figures are recomputed from its inputs."""
     from . import render
@@ -148,6 +164,8 @@ def export(fmt: Literal["pdf", "docx"], draft: Draft, mode: ExportMode = "review
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
 
+
+app.include_router(review_api)
 
 if FRONTEND_DIST.is_dir():
     app.mount("/", StaticFiles(directory=FRONTEND_DIST, html=True), name="frontend")

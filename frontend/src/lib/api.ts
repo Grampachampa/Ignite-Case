@@ -64,10 +64,18 @@ async function errorFrom(res: Response): Promise<ApiError> {
   return new ApiError(message, res.status, details)
 }
 
+let tokenProvider: (() => Promise<string>) | null = null
+
+export function setTokenProvider(provider: typeof tokenProvider) {
+  tokenProvider = provider
+}
+
 async function request(path: string, init?: RequestInit): Promise<Response> {
   let res: Response
   try {
-    res = await fetch(path, init)
+    const headers = new Headers(init?.headers)
+    if (tokenProvider) headers.set('Authorization', `Bearer ${await tokenProvider()}`)
+    res = await fetch(path, { ...init, headers })
   } catch {
     throw new ApiError('Network error: could not reach the backend.', 0)
   }

@@ -30,6 +30,12 @@ the UI.
 For development, run the backend with `LLM_MODE=fake uv run uvicorn fzulg.api:app --reload --port 8000`
 and the frontend with `cd frontend && npm run dev` (proxies `/api`).
 
+For reviewer hosting, the Dockerfile builds the frontend and installs Chromium. Cloud Run requires
+`FIREBASE_WEB_CONFIG` (the Firebase web app's JSON configuration) and `FZULG_ALLOWED_EMAILS` (a
+comma-separated allowlist) at runtime. Add the deployed hostname to Firebase Auth's authorized domains.
+The app validates a verified Firebase identity on every API route and stores enquiries by reviewer ID in the
+browser. Set `FZULG_REQUIRE_AUTH=1` to test the hosted sign-in flow locally.
+
 ## Tests
 
 ```sh

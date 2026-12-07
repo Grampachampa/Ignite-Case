@@ -1,4 +1,4 @@
-import { FlaskConical, History, List, Loader2, Plus } from 'lucide-react'
+import { FlaskConical, History, List, Loader2, LogOut, Plus } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { toast, Toaster } from 'sonner'
 import { HistoryDrawer } from './components/HistoryDrawer'
@@ -20,18 +20,20 @@ function storageError(message: string) {
   toast.error('Not saved in browser', { id: 'storage-error', description: message })
 }
 
-function Workspace() {
+type WorkspaceProps = { reviewerId?: string; onSignOut?: () => void }
+
+function Workspace({ reviewerId, onSignOut }: WorkspaceProps) {
   const confirm = useConfirm()
-  const [workspace, setWorkspace] = useState(loadWorkspace)
+  const [workspace, setWorkspace] = useState(() => loadWorkspace(reviewerId))
   const [health, setHealth] = useState<Health | null>(null)
   const [historyId, setHistoryId] = useState<string | null>(null)
   const [generating, setGenerating] = useState(false)
   const [extracting, setExtracting] = useState(false)
 
   useEffect(() => {
-    const result = saveWorkspace(workspace)
+    const result = saveWorkspace(workspace, reviewerId)
     if (!result.ok) storageError(result.message)
-  }, [workspace])
+  }, [workspace, reviewerId])
 
   useEffect(() => {
     api.health().then(setHealth).catch(() => setHealth({ status: 'unreachable', llm_mode: 'unknown' }))
@@ -197,7 +199,7 @@ function Workspace() {
             )}
             <Button variant={screen === 'queue' ? 'secondary' : 'ghost'} aria-current={screen === 'queue' ? 'page' : undefined}
               onClick={() => navigate({ screen: 'queue' })} disabled={generating || extracting} icon={<List className="size-4" />}>
-              Enquiries
+              <span className={onSignOut ? 'max-[375px]:sr-only' : undefined}>Enquiries</span>
             </Button>
             {enquiry && enquiry.drafts.length > 0 && (
               <Button variant="ghost" size="icon" aria-label="Draft history" title="Draft history"
@@ -208,6 +210,10 @@ function Workspace() {
                 onClick={() => navigate({ screen: 'start' })} disabled={generating} title="New enquiry" icon={<Plus className="size-4" />}>
                 <span className="max-[359px]:sr-only">New enquiry</span>
               </Button>
+            )}
+            {onSignOut && (
+              <Button variant="ghost" size="icon" onClick={onSignOut} title="Sign out" aria-label="Sign out"
+                icon={<LogOut className="size-4" />} />
             )}
           </div>
         </div>
@@ -270,11 +276,11 @@ function GeneratingOverlay() {
   )
 }
 
-export default function App() {
+export default function App(props: WorkspaceProps) {
   return (
     <TooltipProvider delayDuration={250}>
       <ConfirmProvider>
-        <Workspace />
+        <Workspace {...props} />
         <Toaster position="bottom-right" richColors closeButton toastOptions={{ className: 'font-sans' }} />
       </ConfirmProvider>
     </TooltipProvider>

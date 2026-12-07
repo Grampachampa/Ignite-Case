@@ -103,9 +103,11 @@ function migrateWorkspace(): WorkspaceState {
   return { enquiries, view }
 }
 
-export function loadWorkspace(): WorkspaceState {
-  const saved = read<WorkspaceState>(WORKSPACE_KEY)
-  if (!saved || !Array.isArray(saved.enquiries)) return migrateWorkspace()
+export function loadWorkspace(reviewerId?: string): WorkspaceState {
+  const saved = read<WorkspaceState>(reviewerId ? `${WORKSPACE_KEY}.${reviewerId}` : WORKSPACE_KEY)
+  if (!saved || !Array.isArray(saved.enquiries)) {
+    return reviewerId ? { enquiries: [], view: { screen: 'start' } } : migrateWorkspace()
+  }
   const enquiries = saved.enquiries.filter((e) => e && typeof e.id === 'string').map((e) => ({
     ...e,
     profile: normalizeProfile(e.profile),
@@ -120,7 +122,8 @@ export function loadWorkspace(): WorkspaceState {
   return { enquiries, view: { screen: 'form', enquiryId: enquiry.id } }
 }
 
-export function saveWorkspace(workspace: WorkspaceState): StorageResult {
+export function saveWorkspace(workspace: WorkspaceState, reviewerId?: string): StorageResult {
+  if (reviewerId) return write(`${WORKSPACE_KEY}.${reviewerId}`, workspace)
   const result = write(WORKSPACE_KEY, workspace)
   if (result.ok) {
     try {
