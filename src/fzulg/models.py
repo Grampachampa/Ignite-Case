@@ -1,0 +1,262 @@
+"""Pydantic contracts shared by the API, the LLM layer, the calculator and the renderers.
+
+Two families of models live here:
+
+* **App models** (``CompanyProfile``, ``CostCalculation``, ``Draft`` ...) — what the API
+  sends to / receives from the frontend.
+* **LLM output models** (``LLMExtraction``, ``LLMDraftOutput``) — the schemas handed to
+  Claude via structured outputs. They are kept deliberately flat and simple.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from enum import Enum
+from typing import Literal
+from uuid import uuid4
+
+from pydantic import BaseModel, Field
+
+# ---------------------------------------------------------------------------
+# Enums / literals
+# ---------------------------------------------------------------------------
+
+
+class Source(str, Enum):
+    """Where a field value came from."""
+
+    user = "user"
+    extracted = "extracted"  # stated in an uploaded document / pasted text
+    estimated = "estimated"  # inferred by the LLM; see ``estimate_note``
+
+
+Language = Literal["en", "de"]
+ClaimYear = Literal["current", "past"]
+Confidence = Literal["strong", "needs_review", "weak"]
+TriState = Literal["yes", "no", "unsure"]
+EligibilityVerdict = Literal["eligible", "not_eligible", "unsure"]
+SmeStatus = Literal["sme", "not_sme", "unknown"]
+
+# ---------------------------------------------------------------------------
+# Form / profile
+# ---------------------------------------------------------------------------
+
+
+class FieldValue(BaseModel):
+    value: str | int | float | bool | None = None
+    source: Source | None = None
+    estimate_note: str | None = None
+
+    @property
+    def missing(self) -> bool:
+        return self.value is None or (isinstance(self.value, str) and not self.value.strip())
+
+
+# Field key -> (python type, human label). Order = form order.
+FIELD_SPECS: dict[str, tuple[type, str]] = {
+    "company_name": (str, "Company name"),
+    "registered_in_germany": (bool, "Registered in Germany"),
+    "company_activity": (str, "What the company does"),
+    "employees": (int, "Number of employees"),
+    "annual_revenue_eur": (float, "Annual revenue (EUR)"),
+    "project_description": (str, "R&D project description"),
+    "project_headcount": (int, "People working on the project"),
+    "project_time_share_pct": (float, "Share of work time on project (%)"),
+    "personnel_costs_eur": (float, "R&D personnel costs (EUR)"),
+    "contractor_costs_eur": (float, "Contractor costs (EUR)"),
+    "depreciation_eur": (float, "Depreciation of R&D equipment (EUR)"),
+}
+FIELD_KEYS: tuple[str, ...] = tuple(FIELD_SPECS)
+COST_FIELDS: tuple[str, ...] = ("personnel_costs_eur", "contractor_costs_eur", "depreciation_eur")
+
+
+class CompanyProfile(BaseModel):
+    company_name: FieldValue = Field(default_factory=FieldValue)
+    registered_in_germany: FieldValue = Field(default_factory=FieldValue)
+    company_activity: FieldValue = Field(default_factory=FieldValue)
+    employees: FieldValue = Field(default_factory=FieldValue)
+    annual_revenue_eur: FieldValue = Field(default_factory=FieldValue)
+    project_description: FieldValue = Field(default_factory=FieldValue)
+    project_headcount: FieldValue = Field(default_factory=FieldValue)
+    project_time_share_pct: FieldValue = Field(default_factory=FieldValue)
+    personnel_costs_eur: FieldValue = Field(default_factory=FieldValue)
+    contractor_costs_eur: FieldValue = Field(default_factory=FieldValue)
+    depreciation_eur: FieldValue = Field(default_factory=FieldValue)
+    claim_year: ClaimYear = "current"
+
+    def field(self, key: str) -> FieldValue:
+        return getattr(self, key)
+
+    def value(self, key: str):
+        f = self.field(key)
+        return None if f.missing else f.value
+
+    def missing_fields(self) -> list[str]:
+        return [k for k in FIELD_KEYS if self.field(k).missing]
+
+    def estimated_fields(self) -> list[str]:
+        return [k for k in FIELD_KEYS if not self.field(k).missing and self.field(k).source == Source.estimated]
+
+
+# ---------------------------------------------------------------------------
+# Calculation
+# ---------------------------------------------------------------------------
+
+
+class CostCalculation(BaseModel):
+    personnel_costs: float
+    contractor_costs: float
+    contractor_eligible: float  # 70 % of contractor costs
+    depreciation: float
+    eligible_before_cap: float
+    cap: float
+    cap_applied: bool
+    eligible_costs: float
+    sme_status: SmeStatus
+    rate: float | None  # fraction (0.25 / 0.35); None when SME status is unknown
+    tax_credit: float | None  # None when SME status is unknown
+    tax_credit_if_sme: float  # 35 %
+    tax_credit_if_not_sme: float  # 25 %
+    # Missing calc-relevant field keys: cost fields (counted as 0) and, only when SME status is
+    # unknown, employees / annual_revenue_eur (which make SME status undeterminable).
+    missing_inputs: list[str]
+    estimated_inputs: list[str]  # field keys relevant to the calc that are estimated
+    warnings: list[str]
+    confidence: Confidence
+    confidence_reason: str
+
+
+# ---------------------------------------------------------------------------
+# LLM output schemas (structured outputs)
+# ---------------------------------------------------------------------------
+
+
+# Both properties are *required* (but nullable) and ``value`` comes first: with an optional
+# ``estimate_note`` the constrained decoder lets the model skip the key, and Haiku then tends to
+# smuggle it into the value string (``"Acme GmbH','estimate_note':null}"``).
+_VALUE_DESC = "null if not available"
+_NOTE_DESC = (
+    "null if the value is stated in the source. If the value was estimated or converted "
+    "(units, currency, rounding), explain briefly what was estimated and how."
+)
+
+
+class ExtractedStr(BaseModel):
+    value: str | None = Field(description=_VALUE_DESC)
+    estimate_note: str | None = Field(description=_NOTE_DESC)
+
+
+class ExtractedInt(BaseModel):
+    value: int | None = Field(description=_VALUE_DESC)
+    estimate_note: str | None = Field(description=_NOTE_DESC)
+
+
+class ExtractedFloat(BaseModel):
+    value: float | None = Field(description=_VALUE_DESC)
+    estimate_note: str | None = Field(description=_NOTE_DESC)
+
+
+class ExtractedBool(BaseModel):
+    value: bool | None = Field(description=_VALUE_DESC)
+    estimate_note: str | None = Field(description=_NOTE_DESC)
+
+
+class LLMExtraction(BaseModel):
+    company_name: ExtractedStr
+    registered_in_germany: ExtractedBool
+    company_activity: ExtractedStr
+    employees: ExtractedInt
+    annual_revenue_eur: ExtractedFloat
+    project_description: ExtractedStr
+    project_headcount: ExtractedInt
+    project_time_share_pct: ExtractedFloat
+    personnel_costs_eur: ExtractedFloat
+    contractor_costs_eur: ExtractedFloat
+    depreciation_eur: ExtractedFloat
+
+
+class LLMSection(BaseModel):
+    content: str
+    confidence: Confidence
+    confidence_reason: str
+
+
+class RDActivity(BaseModel):
+    activity: str = Field(description="Short name of the qualifying R&D activity")
+    description: str = Field(description="What is done and why it is systematic, novel work")
+    maps_to: str = Field(description="Which part of the project description this activity addresses")
+
+
+class LLMActivities(BaseModel):
+    items: list[RDActivity]
+    confidence: Confidence
+    confidence_reason: str
+
+
+class LLMRDAssessment(BaseModel):
+    genuine_rd: TriState = Field(description="Does this look like genuine R&D rather than routine engineering?")
+    reasoning: str
+
+
+class LLMDraftOutput(BaseModel):
+    project_title: str
+    project_summary: LLMSection
+    technical_uncertainty: LLMSection
+    rd_activities: LLMActivities
+    rd_assessment: LLMRDAssessment
+    notes: list[str] = Field(description="Things the consultant should verify: vague or unclear descriptions, gaps, risks")
+
+
+# ---------------------------------------------------------------------------
+# Draft (what the frontend shows / edits / exports)
+# ---------------------------------------------------------------------------
+
+
+class Eligibility(BaseModel):
+    verdict: EligibilityVerdict
+    registered_in_germany: TriState
+    genuine_rd: TriState
+    reasoning: str
+
+
+class Note(BaseModel):
+    origin: Literal["system", "llm"]
+    severity: Literal["info", "warning"] = "info"
+    text: str
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+class Draft(BaseModel):
+    id: str = Field(default_factory=lambda: uuid4().hex)
+    created_at: str = Field(default_factory=_now)
+    language: Language = "en"
+    profile: CompanyProfile
+    project_title: str
+    project_summary: LLMSection
+    technical_uncertainty: LLMSection
+    rd_activities: LLMActivities
+    calculation: CostCalculation
+    eligibility: Eligibility
+    notes: list[Note]
+
+
+# ---------------------------------------------------------------------------
+# API request / response
+# ---------------------------------------------------------------------------
+
+
+class ExtractResponse(BaseModel):
+    profile: CompanyProfile
+    filled_fields: list[str]  # fields that were filled by this call
+
+
+class ProfileRequest(BaseModel):
+    profile: CompanyProfile
+
+
+class DraftRequest(BaseModel):
+    profile: CompanyProfile
+    language: Language = "en"
