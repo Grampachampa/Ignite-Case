@@ -1,0 +1,92 @@
+import pytest
+
+from fzulg.calc import calculate, combine_eligibility, sme_status
+from fzulg.models import FieldValue, Source
+
+from .conftest import make_profile
+
+
+def test_eligible_costs_and_sme_credit(full_profile):
+    c = calculate(full_profile)
+    assert c.contractor_eligible == pytest.approx(70_000)
+    assert c.eligible_costs == pytest.approx(500_000 + 70_000 + 20_000)
+    assert c.sme_status == "sme"
+    assert c.rate == 0.35
+    assert c.tax_credit == pytest.approx(590_000 * 0.35)
+    assert c.missing_inputs == []
+    assert c.confidence == "strong"
+    assert not c.cap_applied
+
+
+def test_cap_at_12_million():
+    c = calculate(
+        make_profile(
+            employees=1000,
+            annual_revenue_eur=1e9,
+            personnel_costs_eur=10_000_000.0,
+            contractor_costs_eur=5_000_000.0,
+            depreciation_eur=0.0,
+        )
+    )
+    assert c.eligible_before_cap == pytest.approx(13_500_000)
+    assert c.cap_applied
+    assert c.eligible_costs == 12_000_000
+    assert c.sme_status == "not_sme"
+    assert c.tax_credit == pytest.approx(3_000_000)
+
+
+@pytest.mark.parametrize(
+    ("employees", "revenue", "expected"),
+    [
+        (249, 50_000_000, "sme"),  # boundaries: <250 and <=50M
+        (250, 1_000_000, "not_sme"),
+        (10, 50_000_001, "not_sme"),
+        (None, 60_000_000, "not_sme"),  # one known disqualifier decides
+        (300, None, "not_sme"),
+        (None, 1_000_000, "unknown"),
+        (10, None, "unknown"),
+        (None, None, "unknown"),
+    ],
+)
+def test_sme_status(employees, revenue, expected):
+    assert sme_status(employees, revenue) == expected
+
+
+def test_missing_values_counted_as_zero_and_flagged():
+    c = calculate(make_profile(personnel_costs_eur=100_000.0))
+    assert c.eligible_costs == 100_000
+    assert set(c.missing_inputs) == {
+        "contractor_costs_eur",
+        "depreciation_eur",
+        "employees",
+        "annual_revenue_eur",
+    }
+    assert c.sme_status == "unknown"
+    assert c.rate is None and c.tax_credit is None
+    assert c.tax_credit_if_sme == pytest.approx(35_000)
+    assert c.tax_credit_if_not_sme == pytest.approx(25_000)
+    assert c.confidence == "weak"
+    assert any("counted as 0" in w for w in c.warnings)
+
+
+def test_estimated_inputs_lower_confidence(full_profile):
+    full_profile.personnel_costs_eur = FieldValue(value=400_000.0, source=Source.estimated, estimate_note="guess")
+    c = calculate(full_profile)
+    assert c.estimated_inputs == ["personnel_costs_eur"]
+    assert c.confidence == "needs_review"
+
+
+@pytest.mark.parametrize(
+    ("registered", "rd", "verdict"),
+    [
+        (True, "yes", "eligible"),
+        (False, "yes", "not_eligible"),
+        (True, "no", "not_eligible"),
+        (None, "yes", "unsure"),
+        (True, "unsure", "unsure"),
+    ],
+)
+def test_eligibility_combination(registered, rd, verdict):
+    e = combine_eligibility(registered, rd, "reason")
+    assert e.verdict == verdict
+    assert e.reasoning.endswith("reason")
