@@ -61,6 +61,11 @@ def sme_status(employees: float | None, revenue: float | None) -> SmeStatus:
     return "sme"
 
 
+def _cents(amount: float) -> float:
+    """Round money to cents so results are exact (0.35 * 335000 is 117249.99999999999 in floating point)."""
+    return round(amount, 2)
+
+
 @dataclass(frozen=True)
 class _Figures:
     personnel: float
@@ -75,7 +80,7 @@ class _Figures:
 
     @property
     def tax_credit(self) -> float | None:
-        return self.eligible * self.rate if self.rate is not None else None
+        return _cents(self.eligible * self.rate) if self.rate is not None else None
 
 
 def _figures(profile: CompanyProfile, *, include_estimates: bool) -> _Figures:
@@ -85,8 +90,8 @@ def _figures(profile: CompanyProfile, *, include_estimates: bool) -> _Figures:
     personnel = num("personnel_costs_eur") or 0.0
     contractors = num("contractor_costs_eur") or 0.0
     depreciation = num("depreciation_eur") or 0.0
-    contractor_eligible = contractors * CONTRACTOR_SHARE
-    before_cap = personnel + contractor_eligible + depreciation
+    contractor_eligible = _cents(contractors * CONTRACTOR_SHARE)
+    before_cap = _cents(personnel + contractor_eligible + depreciation)
     status = sme_status(num("employees"), num("annual_revenue_eur"))
     return _Figures(
         personnel=personnel,
@@ -125,8 +130,8 @@ def calculate(profile: CompanyProfile, today: date | None = None) -> CostCalcula
             sme_status=s.status,
             rate=s.rate,
             tax_credit=s.tax_credit,
-            tax_credit_if_sme=s.eligible * RATE_SME,
-            tax_credit_if_not_sme=s.eligible * RATE_STANDARD,
+            tax_credit_if_sme=_cents(s.eligible * RATE_SME),
+            tax_credit_if_not_sme=_cents(s.eligible * RATE_STANDARD),
         )
 
     warnings: list[str] = []
@@ -173,8 +178,8 @@ def calculate(profile: CompanyProfile, today: date | None = None) -> CostCalcula
         sme_status=f.status,
         rate=f.rate,
         tax_credit=f.tax_credit,
-        tax_credit_if_sme=f.eligible * RATE_SME,
-        tax_credit_if_not_sme=f.eligible * RATE_STANDARD,
+        tax_credit_if_sme=_cents(f.eligible * RATE_SME),
+        tax_credit_if_not_sme=_cents(f.eligible * RATE_STANDARD),
         missing_inputs=missing,
         estimated_inputs=estimated,
         scenario=scenario,

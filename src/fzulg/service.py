@@ -83,7 +83,8 @@ def system_notes(profile: CompanyProfile, calculation: CostCalculation | None) -
     notes.append(
         Note(
             origin="system",
-            text="Check the project start date and whether the 20% overhead allowance applies.",
+            text="Not included in this estimate: projects started in 2026 or later receive an additional 20% "
+            "allowance for overheads. If this project started in 2026 or later, the credit may be higher.",
         )
     )
     if profile.value("depreciation_eur"):

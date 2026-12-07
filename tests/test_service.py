@@ -113,4 +113,4 @@ def test_future_claim_year_allowed_with_note(fake_llm, full_profile):
 def test_sme_and_overhead_check_notes(fake_llm, full_profile):
     texts = " ".join(n.text for n in service.generate_draft(fake_llm, full_profile, "en").notes)
     assert "balance sheet" in texts
-    assert "20% overhead" in texts
+    assert "allowance for overheads" in texts
