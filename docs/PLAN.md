@@ -27,8 +27,9 @@ Locally-run web app that helps a consultant prepare a BSFZ application draft
    or DOCX (python-docx), as a *review copy* (margin notes, eligibility, consultant
    notes, input appendix) or a *clean copy* (content only). Cost figures are
    recomputed server-side from the draft's inputs on export. See DOCUMENT_DESIGN.md.
-7. **History** — current form + all generated drafts are kept in browser
-   `localStorage`; a history panel lists past drafts to reopen / delete.
+7. **Enquiries** — the browser stores each intake with its own draft versions in `localStorage`.
+   The queue shows intake progress and opens the current form or latest draft. The enquiry’s
+   history can reopen an earlier draft or restore its inputs.
 
 ## Form fields (`CompanyProfile`)
 
@@ -45,11 +46,13 @@ Locally-run web app that helps a consultant prepare a BSFZ application draft
 | `personnel_costs_eur` | float ≥ 0 | entered directly (or LLM-extracted/estimated) |
 | `contractor_costs_eur` | float ≥ 0 | |
 | `depreciation_eur` | float ≥ 0 | assumed: equipment used exclusively for the project |
+| `claim_year` | int year | current year through four years back. Entered or extracted from a source |
 
-Each field is a `FieldValue {value, source, estimate_note}`. Types and ranges are
-validated server-side on every endpoint (invalid profile → HTTP 422).
-Non-field settings: `claim_year` (`current` \| `past` — past = one of the previous
-4 years; same rules assumed, note added), `language` (`en` default \| `de`).
+Each field is a `FieldValue {value, source, estimate_note, source_excerpt}`. The optional excerpt
+quotes a single readable source. The API checks types and ranges on every endpoint and returns
+HTTP 422 for invalid profiles. Years before the window block draft generation. Claim drafts flag
+missing years and give review notes for past or future years. Draft language defaults to `en` and
+can be set to `de`.
 
 **Project description rule:** the LLM may *frame* facts well, but must never
 invent a project description. If the sources contain none, it stays null and
@@ -92,7 +95,7 @@ estimates → weak, open SME status → needs_review).
 
 ## Architecture
 
-- **Backend**: FastAPI, Python 3.13 (system interpreter; see README Windows note), managed with `uv`. Package `src/fzulg/`.
+- **Backend**: FastAPI, Python 3.13, managed with `uv`. Package `src/fzulg/`.
   - `models.py` — Pydantic contracts (shared with the frontend via `/api` JSON)
   - `calc.py` — pure calculation + eligibility combination
   - `llm/` — `LLMClient` protocol, `AnthropicLLM` (`claude-haiku-5-5`,

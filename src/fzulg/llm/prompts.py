@@ -24,6 +24,7 @@ technically uncertain, what is new. Keep all concrete technical facts from the s
 - contractor_costs_eur: annual costs for R&D contractors / commissioned research in EUR (full amount, \
 before any eligibility percentage).
 - depreciation_eur: annual depreciation of equipment used exclusively for the project, in EUR.
+- claim_year: the tax year the R&D tax credit is claimed for (e.g. 2026). Only if stated or unambiguous (e.g. "costs for 2026" when the claim is clearly for those costs).
 """
 
 EXTRACT_SYSTEM = f"""\
@@ -34,6 +35,7 @@ You extract structured company and R&D project data from source material for a G
 Rules:
 - Use only facts from the provided sources. Do not invent anything.
 - If a value is stated in the source, return it with estimate_note = null.
+- source_excerpt: for every non-null value, copy the shortest passage from the source that states it, character for character (no paraphrasing, no ellipses, max ~200 characters). It is shown to the consultant as evidence and checked against the source. null when value is null.
 - If you convert units or currency (e.g. "€2.5M" -> 2500000, "$3M" -> EUR), or derive a value by simple \
 arithmetic from stated facts, return the value and explain the conversion in estimate_note.
 - If a value is not in the source, return value = null. Do not guess in this task.
@@ -59,7 +61,8 @@ Rules:
 - For a missing field you can reasonably estimate, return the value and an estimate_note that states \
 clearly what was estimated and how (assumptions, figures used). Every estimate MUST have an estimate_note.
 - If there is no reasonable basis for an estimate, return value = null.
-- NEVER invent a project_description, company_name or company_activity. Return null for those if missing.
+- NEVER invent a project_description, company_name, company_activity or claim_year. Return null for those if missing.
+- source_excerpt is always null in this task (estimates have no source passage).
 - registered_in_germany may only be estimated from strong evidence (e.g. a German legal form such as GmbH).
 - Monetary values are plain numbers in EUR.
 - Write every estimate_note in English (it is shown in the English-language app), even if field values are German.
@@ -69,22 +72,29 @@ DRAFT_SYSTEM = """\
 You are an experienced German R&D tax credit consultant writing a draft application for the \
 Bescheinigungsstelle Forschungszulage (BSFZ). The BSFZ checks whether a project is research and \
 development in the sense of the Frascati manual: novel, creative, uncertain in outcome, systematic, and \
-transferable/reproducible. The statement of technical uncertainty is what the BSFZ evaluates most closely, \
-so it must be specific and convincing: name the concrete technical unknowns, why the state of the art \
-does not solve them, and what hypotheses or approaches are being tested.
+transferable/reproducible. Describe the project's technical unknown and the work described to resolve it.
 
 Rules:
-- Base everything strictly on the provided facts. Frame them well, but do not invent technical details, \
-results, partners or numbers. Where the facts are thin, write what can be supported and flag the gap in \
-notes and through a lower confidence score.
+- Every project-specific assertion in the title, summary, technical uncertainty and activities must be \
+supported by the supplied company and project facts. The preliminary screening is an interpretation, \
+  not a source of additional facts. Use the stated status of each activity (planned, underway or completed).
+- Describe only the stated constraints, observed limitations and proposed tests. Do not supply plausible \
+mechanisms, signal characteristics, specifications, experimental steps, results or state-of-the-art claims. \
+For example, if the client says it is unknown whether a chip can separate early bearing damage from pump \
+noise, state that question. Ask in consultant notes what evidence characterizes the signals. Do not say \
+what the waveforms or noise spectrum are.
 - Never compute or restate tax credit amounts; the cost calculation is done separately.
 - project_summary: 1-2 short paragraphs.
-- technical_uncertainty: 2-4 paragraphs, concrete and technical.
-- rd_activities: list only activities that genuinely qualify as R&D (typically 2-6), each mapped to a part of the project description. Do not pad the list: if parts of the project are routine (e.g. integration, UI work, deployment), leave them out. An empty list is acceptable — then explain why in notes.
+- technical_uncertainty: state the concrete unknown and the constraint that makes it hard. One short \
+paragraph is enough when the facts are limited. Put missing evidence or unverified hypotheses in notes \
+as questions for the client and lower the confidence where appropriate.
+- rd_activities: list the described experimental work and map it to the stated project facts. Leave \
+out routine work. Use an empty list if no qualifying activity is described.
 - confidence per section: "strong" if well supported by specific facts, "needs_review" if plausible but \
 partly generic or based on estimated inputs, "weak" if the facts are too thin or vague. Give a one-sentence reason.
-- notes: concrete points the consultant should verify before submitting (vague descriptions, missing \
-information, estimated inputs, risks for the BSFZ assessment). Do not repeat the general disclaimer.
+- notes: up to three concrete questions about gaps that could change the R&D assessment. Combine \
+related questions and leave out facts the client already supplied. The application adds its own \
+notes about costs, claim years and estimates.
 - A preliminary assessment of the R&D character is given in the input. If it is "unsure", write the draft \
 cautiously and say in notes which facts are needed to settle it.
 """
@@ -96,7 +106,8 @@ creative, uncertain in outcome, systematic, and transferable/reproducible. Typic
 routine software or web development, redesigns, applying known technologies or standard methods, \
 configuration, customisation for a client, market research, design work without technical uncertainty.
 
-Judge the described project honestly. Do not try to make it qualify.
+Give a preliminary assessment based on the described project. State the basis for the screening and \
+leave any unsupported technical explanation as an open question.
 - genuine_rd = "yes": there is a concrete technical problem whose solution is not known in advance and the \
 work is a systematic attempt to resolve it.
 - genuine_rd = "no": the work applies known solutions or is routine development, even if it is demanding, \
@@ -169,7 +180,8 @@ def draft_user_text(
     labels = {k: FIELD_SPECS[k][1] for k in FIELD_KEYS}
     missing = [labels[k] for k in profile.missing_fields()]
     estimated = [labels[k] for k in profile.estimated_fields()]
-    claim = "the current year" if profile.claim_year == "current" else "one of the previous four years"
+    year = profile.value("claim_year")
+    claim = f"the tax year {year}" if year is not None else "a tax year that is not specified yet"
     calc_summary = {
         "eligible_costs_eur": round(calculation.eligible_costs, 2),
         "sme_status": calculation.sme_status,

@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowLeft, CircleCheck, Download, FileText, Pencil, RefreshCw } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, Download, FileText, Pencil, RefreshCw } from 'lucide-react'
 import { useState } from 'react'
 import { toast } from 'sonner'
 import { DraftDocument } from '../components/DraftDocument'
@@ -10,7 +10,6 @@ import { Segmented } from '../components/ui/segmented'
 import { Tooltip } from '../components/ui/tooltip'
 import { api, errorMessage, saveBlob } from '../lib/api'
 import { FIELD_LABEL, shortLabel } from '../lib/fields'
-import { relativeTime } from '../lib/format'
 import type { StoredDraft } from '../lib/storage'
 import { loadDocMode, saveDocMode } from '../lib/storage'
 import { cn } from '../lib/utils'
@@ -49,7 +48,7 @@ export function DraftScreen({
         title: 'Export a clean copy with open cost issues?',
         description: (
           <div className="space-y-2">
-            <p>The clean copy shows only confirmed figures and hides all review notes, so these issues will not be visible in the file:</p>
+            <p>The clean copy omits the review notes below.</p>
             <ul className="list-disc space-y-1 pl-5">
               {estimated.length > 0 && (
                 <li>
@@ -78,8 +77,6 @@ export function DraftScreen({
     }
   }
 
-  const modeLabel = mode === 'review' ? 'review copy' : 'clean copy'
-
   return (
     <div className="pb-24">
       {/* Action bar */}
@@ -88,23 +85,7 @@ export function DraftScreen({
           <Button variant="ghost" onClick={onBack} icon={<ArrowLeft className="size-4" />} className="-ml-2">
             Back to inputs
           </Button>
-          <div className="hidden items-center gap-2 text-xs text-zinc-500 lg:flex">
-            <span className="h-4 w-px bg-zinc-200" />
-            {draft.kind === 'assessment' && <Badge tone="neutral">Preliminary assessment</Badge>}
-            <span className="whitespace-nowrap">Generated {relativeTime(draft.created_at)}</span>
-            <Badge tone="neutral" className="uppercase">
-              {draft.language}
-            </Badge>
-            {stored.edited && (
-              <Tooltip content="Your edits are saved in this browser and used for exports.">
-                <span className="inline-flex">
-                  <Badge tone="brand">
-                    <Pencil className="size-3" /> Edited
-                  </Badge>
-                </span>
-              </Tooltip>
-            )}
-          </div>
+          {stored.edited && <Badge tone="neutral"><Pencil className="size-3" /> Edited</Badge>}
           {mode === 'review' && <ReviewSummary draft={draft} />}
 
           <div className="ml-auto flex flex-wrap items-center gap-2">
@@ -131,22 +112,18 @@ export function DraftScreen({
             <Button variant="ghost" onClick={onRegenerate} loading={regenerating} icon={<RefreshCw className="size-4" />}>
               Regenerate
             </Button>
-            <Tooltip content={`Download the ${modeLabel} as Word (.docx)`}>
-              <Button
-                variant="secondary"
-                onClick={() => doExport('docx')}
-                loading={exporting === 'docx'}
-                disabled={!!exporting}
-                icon={<FileText className="size-4 text-sky-600" />}
-              >
-                Word
-              </Button>
-            </Tooltip>
-            <Tooltip content={`Download the ${modeLabel} as PDF`}>
-              <Button variant="primary" onClick={() => doExport('pdf')} loading={exporting === 'pdf'} disabled={!!exporting} icon={<Download className="size-4" />}>
-                PDF
-              </Button>
-            </Tooltip>
+            <Button
+              variant="secondary"
+              onClick={() => doExport('docx')}
+              loading={exporting === 'docx'}
+              disabled={!!exporting}
+              icon={<FileText className="size-4 text-sky-600" />}
+            >
+              Word
+            </Button>
+            <Button variant="primary" onClick={() => doExport('pdf')} loading={exporting === 'pdf'} disabled={!!exporting} icon={<Download className="size-4" />}>
+              PDF
+            </Button>
           </div>
         </div>
       </div>
@@ -163,7 +140,6 @@ const LEVEL_TEXT: Record<Exclude<Confidence, 'strong'>, (n: number) => string> =
   needs_review: (n) => `${n} to review`,
 }
 
-/** Compact replacement for the old "focus here" panel: counts per level, each jumps to its first section. */
 function ReviewSummary({ draft }: { draft: Draft }) {
   const items = reviewItems(draft)
   const warnings = draft.notes.filter((n) => n.severity === 'warning').length
@@ -172,24 +148,20 @@ function ReviewSummary({ draft }: { draft: Draft }) {
     .map((level) => ({ level, list: items.filter((i) => i.confidence === level) }))
     .filter((x) => x.list.length)
 
+  if (!levels.length && !warnings) return null
+
   const chip = 'inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-xs font-medium text-zinc-600 transition-colors hover:bg-white hover:text-zinc-900 hover:shadow-xs hover:ring-1 hover:ring-zinc-200'
   return (
     <div className="flex items-center gap-0.5">
       <span className="mr-1 hidden h-4 w-px bg-zinc-200 lg:block" />
-      {items.length === 0 ? null : levels.length === 0 ? (
-        <span className="inline-flex items-center gap-1.5 px-2 py-1 text-xs font-medium text-emerald-700">
-          <CircleCheck className="size-3.5" /> All sections strong
-        </span>
-      ) : (
-        levels.map(({ level, list }) => (
-          <Tooltip key={level} content={list.map((i) => i.title).join(' · ')}>
-            <button type="button" className={chip} onClick={() => jump(list[0].id)}>
-              <span className={cn('size-1.5 rounded-full', CONF_DOT[level])} />
-              {LEVEL_TEXT[level](list.length)}
-            </button>
-          </Tooltip>
-        ))
-      )}
+      {levels.map(({ level, list }) => (
+        <Tooltip key={level} content={list.map((i) => i.title).join(' · ')}>
+          <button type="button" className={chip} onClick={() => jump(list[0].id)}>
+            <span className={cn('size-1.5 rounded-full', CONF_DOT[level])} />
+            {LEVEL_TEXT[level](list.length)}
+          </button>
+        </Tooltip>
+      ))}
       {warnings > 0 && (
         <Tooltip content="Warnings in the consultant notes">
           <button type="button" className={chip} onClick={() => jump('sec-notes')}>

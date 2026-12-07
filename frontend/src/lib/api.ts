@@ -12,9 +12,6 @@ export class ApiError extends Error {
   }
 }
 
-/** `?mock=1` in the URL switches to an in-browser fake backend (dev / visual testing only). */
-export const MOCK_MODE = typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('mock')
-
 type ValidationItem = { loc?: unknown[]; msg?: string }
 
 /** Turns FastAPI's `detail` list into readable sentences ("Value error, A; B" -> ["A", "B"]). */
@@ -67,10 +64,18 @@ async function errorFrom(res: Response): Promise<ApiError> {
   return new ApiError(message, res.status, details)
 }
 
+let tokenProvider: (() => Promise<string>) | null = null
+
+export function setTokenProvider(provider: typeof tokenProvider) {
+  tokenProvider = provider
+}
+
 async function request(path: string, init?: RequestInit): Promise<Response> {
   let res: Response
   try {
-    res = await fetch(path, init)
+    const headers = new Headers(init?.headers)
+    if (tokenProvider) headers.set('Authorization', `Bearer ${await tokenProvider()}`)
+    res = await fetch(path, { ...init, headers })
   } catch {
     throw new ApiError('Network error: could not reach the backend.', 0)
   }
@@ -122,7 +127,7 @@ export interface Api {
   exportDraft(draft: Draft, format: ExportFormat, mode: ExportMode): Promise<{ blob: Blob; filename: string }>
 }
 
-export const realApi: Api = {
+export const api: Api = {
   async health() {
     const res = await request('/api/health')
     return res.json()
@@ -150,25 +155,6 @@ export const realApi: Api = {
       .slice(0, 40)
     return { blob, filename: filenameFrom(res, `FZulG_draft_${safe}_${mode}.${format}`) }
   },
-}
-
-let apiPromise: Promise<Api> | null = null
-
-/** Resolves the API implementation (the mock is code-split and only loaded with ?mock=1). */
-export function getApi(): Promise<Api> {
-  if (!apiPromise) {
-    apiPromise = MOCK_MODE ? import('./mock').then((m) => m.mockApi) : Promise.resolve(realApi)
-  }
-  return apiPromise
-}
-
-export const api: Api = {
-  health: () => getApi().then((a) => a.health()),
-  extract: (i) => getApi().then((a) => a.extract(i)),
-  estimate: (p) => getApi().then((a) => a.estimate(p)),
-  calculate: (p, s) => getApi().then((a) => a.calculate(p, s)),
-  draft: (p, l) => getApi().then((a) => a.draft(p, l)),
-  exportDraft: (d, f, m) => getApi().then((a) => a.exportDraft(d, f, m)),
 }
 
 export const errorMessage = (e: unknown) =>

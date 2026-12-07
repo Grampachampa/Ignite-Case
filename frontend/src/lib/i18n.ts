@@ -3,14 +3,14 @@ import type { Language } from '../types'
 const en = {
   docType: 'BSFZ application draft',
   docTypeAssessment: 'Preliminary assessment',
-  claimCurrent: 'Current claim year',
-  claimPast: 'Previous claim year (within the last 4 years)',
+  claimYearMeta: (year: string) => `Claim year ${year}`,
+  claimYearUnknown: 'Claim year: not specified',
   footer: 'Draft prepared with AI assistance — not tax advice',
   projectTitle: 'Project title',
   // Sections
   summary: 'Project summary',
   uncertainty: 'Statement of technical uncertainty',
-  activities: 'Qualifying R&D activities',
+  activities: 'Proposed R&D activities',
   costs: 'Eligible costs and indicative tax credit',
   assessment: 'Assessment',
   whatWouldChange: 'What could change the assessment',
@@ -51,7 +51,7 @@ const en = {
   seeReview: 'See review notes',
   // Review appendix
   appendixTitle: 'Internal review — not part of the application',
-  eligibility: 'Eligibility assessment',
+  eligibility: 'Preliminary eligibility assessment',
   verdict: { eligible: 'Likely eligible', not_eligible: 'Likely not eligible', unsure: 'Eligibility unclear' },
   registered: 'Registered in Germany',
   genuineRd: 'Genuine R&D',
@@ -66,14 +66,14 @@ const en = {
   source: { user: 'Consultant', extracted: 'From document', estimated: 'AI estimate, unconfirmed', missing: 'Missing' },
   yes: 'Yes',
   no: 'No',
-  claimYearField: 'Claim year',
+  sourceQuote: 'Quote from the source',
 }
 
 const de: typeof en = {
   docType: 'BSFZ-Antrag – Entwurf',
   docTypeAssessment: 'Vorläufige Einschätzung',
-  claimCurrent: 'Laufendes Wirtschaftsjahr',
-  claimPast: 'Zurückliegendes Wirtschaftsjahr (innerhalb der letzten 4 Jahre)',
+  claimYearMeta: (year: string) => `Antragsjahr ${year}`,
+  claimYearUnknown: 'Antragsjahr: nicht angegeben',
   footer: 'Mit KI-Unterstützung erstellter Entwurf – keine Steuerberatung',
   projectTitle: 'Projekttitel',
   summary: 'Projektbeschreibung',
@@ -131,7 +131,7 @@ const de: typeof en = {
   source: { user: 'Beratung', extracted: 'Aus Dokument', estimated: 'KI-Schätzung, unbestätigt', missing: 'Fehlt' },
   yes: 'Ja',
   no: 'Nein',
-  claimYearField: 'Wirtschaftsjahr',
+  sourceQuote: 'Zitat aus der Quelle',
 }
 
 export const labels = (lang: Language) => (lang === 'de' ? de : en)
@@ -149,6 +149,7 @@ const FIELD_LABELS_DE: Record<string, string> = {
   personnel_costs_eur: 'FuE-Personalaufwendungen (EUR)',
   contractor_costs_eur: 'Auftragsforschung (EUR)',
   depreciation_eur: 'Abschreibungen FuE-Wirtschaftsgüter (EUR)',
+  claim_year: 'Antragsjahr',
 }
 
 export const fieldLabelFor = (lang: Language, key: string, fallback: (k: string) => string) =>

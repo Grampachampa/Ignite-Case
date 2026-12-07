@@ -13,10 +13,12 @@ from __future__ import annotations
 import math
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Literal
+from typing import Any, Literal
 from uuid import uuid4
 
 from pydantic import BaseModel, Field, model_validator
+
+from .claim_year import ClaimYearStatus, claim_year_window
 
 # ---------------------------------------------------------------------------
 # Enums / literals
@@ -32,7 +34,6 @@ class Source(str, Enum):
 
 
 Language = Literal["en", "de"]
-ClaimYear = Literal["current", "past"]
 Confidence = Literal["strong", "needs_review", "weak"]
 TriState = Literal["yes", "no", "unsure"]
 EligibilityVerdict = Literal["eligible", "not_eligible", "unsure"]
@@ -43,10 +44,15 @@ SmeStatus = Literal["sme", "not_sme", "unknown"]
 # ---------------------------------------------------------------------------
 
 
+FieldPrimitive = str | int | float | bool | None
+
+
 class FieldValue(BaseModel):
-    value: str | int | float | bool | None = None
+    value: FieldPrimitive = None
     source: Source | None = None
     estimate_note: str | None = None
+    # Verbatim quote from the source document that states the value (extracted values only).
+    source_excerpt: str | None = None
 
     @property
     def missing(self) -> bool:
@@ -66,6 +72,7 @@ FIELD_SPECS: dict[str, tuple[type, str]] = {
     "personnel_costs_eur": (float, "R&D personnel costs (EUR)"),
     "contractor_costs_eur": (float, "Contractor costs (EUR)"),
     "depreciation_eur": (float, "Depreciation of R&D equipment (EUR)"),
+    "claim_year": (int, "Claim year"),
 }
 FIELD_KEYS: tuple[str, ...] = tuple(FIELD_SPECS)
 COST_FIELDS: tuple[str, ...] = ("personnel_costs_eur", "contractor_costs_eur", "depreciation_eur")
@@ -84,12 +91,23 @@ class CompanyProfile(BaseModel):
     personnel_costs_eur: FieldValue = Field(default_factory=FieldValue)
     contractor_costs_eur: FieldValue = Field(default_factory=FieldValue)
     depreciation_eur: FieldValue = Field(default_factory=FieldValue)
-    claim_year: ClaimYear = "current"
+    claim_year: FieldValue = Field(default_factory=FieldValue)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _upgrade_legacy_claim_year(cls, data: Any) -> Any:
+        """Drafts stored by earlier versions have claim_year "current" | "past" instead of a year."""
+        if isinstance(data, dict) and data.get("claim_year") in ("current", "past"):
+            data = dict(data)
+            legacy = data.pop("claim_year")
+            if legacy == "current":
+                data["claim_year"] = {"value": datetime.now().year, "source": "user"}
+        return data
 
     def field(self, key: str) -> FieldValue:
         return getattr(self, key)
 
-    def value(self, key: str):
+    def value(self, key: str) -> FieldPrimitive:
         f = self.field(key)
         return None if f.missing else f.value
 
@@ -122,6 +140,8 @@ class CompanyProfile(BaseModel):
                 errors.append(f"{label} must not be negative")
             elif key in PERCENT_FIELDS and v > 100:
                 errors.append(f"{label} must be between 0 and 100")
+            elif key == "claim_year" and not 1000 <= v <= 9999:
+                errors.append(f"{label} must be a year such as {datetime.now().year}")
             elif typ is int:
                 if not float(v).is_integer():
                     errors.append(f"{label} must be a whole number")
@@ -180,6 +200,11 @@ class CostCalculation(BaseModel):
     warnings: list[str]
     confidence: Confidence
     confidence_reason: str
+    # Years before claim_year_min block drafting. Years after claim_year_max get a planning note.
+    claim_year_status: ClaimYearStatus = "missing"
+    claim_year_message: str | None = None
+    claim_year_min: int = Field(default_factory=lambda: claim_year_window()[0])
+    claim_year_max: int = Field(default_factory=lambda: claim_year_window()[1])
 
 
 # ---------------------------------------------------------------------------
@@ -187,10 +212,14 @@ class CostCalculation(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-# Both properties are *required* (but nullable) and ``value`` comes first: with an optional
+# Properties are *required* (but nullable) and ``value`` comes first: with an optional
 # ``estimate_note`` the constrained decoder lets the model skip the key, and Haiku then tends to
 # smuggle it into the value string (``"Acme GmbH','estimate_note':null}"``).
 _VALUE_DESC = "null if not available"
+_EXCERPT_DESC = (
+    "Short verbatim quote (copied exactly, max ~200 characters) from the source that states or "
+    "implies the value. null if the value is null."
+)
 _NOTE_DESC = (
     "null if the value is stated in the source. If the value was estimated or converted "
     "(units, currency, rounding), explain briefly what was estimated and how."
@@ -199,21 +228,25 @@ _NOTE_DESC = (
 
 class ExtractedStr(BaseModel):
     value: str | None = Field(description=_VALUE_DESC)
+    source_excerpt: str | None = Field(description=_EXCERPT_DESC)
     estimate_note: str | None = Field(description=_NOTE_DESC)
 
 
 class ExtractedInt(BaseModel):
     value: int | None = Field(description=_VALUE_DESC)
+    source_excerpt: str | None = Field(description=_EXCERPT_DESC)
     estimate_note: str | None = Field(description=_NOTE_DESC)
 
 
 class ExtractedFloat(BaseModel):
     value: float | None = Field(description=_VALUE_DESC)
+    source_excerpt: str | None = Field(description=_EXCERPT_DESC)
     estimate_note: str | None = Field(description=_NOTE_DESC)
 
 
 class ExtractedBool(BaseModel):
     value: bool | None = Field(description=_VALUE_DESC)
+    source_excerpt: str | None = Field(description=_EXCERPT_DESC)
     estimate_note: str | None = Field(description=_NOTE_DESC)
 
 
@@ -229,6 +262,7 @@ class LLMExtraction(BaseModel):
     personnel_costs_eur: ExtractedFloat
     contractor_costs_eur: ExtractedFloat
     depreciation_eur: ExtractedFloat
+    claim_year: ExtractedInt
 
 
 class LLMSection(BaseModel):

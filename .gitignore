@@ -152,6 +152,7 @@ activemq-data/
 # Environments
 .env
 .envrc
+gha-creds-*.json
 .venv
 env/
 venv/
@@ -221,3 +222,6 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Claude Code local settings
+.claude/settings.local.json

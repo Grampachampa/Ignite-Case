@@ -8,8 +8,8 @@ import { Button } from './ui/button'
 import { Sheet } from './ui/dialog'
 
 const VERDICT: Record<EligibilityVerdict, { label: string; tone: 'green' | 'red' | 'amber'; icon: React.ReactNode }> = {
-  eligible: { label: 'Eligible', tone: 'green', icon: <CheckCircle2 className="size-3" /> },
-  not_eligible: { label: 'Not eligible', tone: 'red', icon: <XCircle className="size-3" /> },
+  eligible: { label: 'Likely eligible', tone: 'green', icon: <CheckCircle2 className="size-3" /> },
+  not_eligible: { label: 'Claim unsupported', tone: 'red', icon: <XCircle className="size-3" /> },
   unsure: { label: 'Unsure', tone: 'amber', icon: <CircleHelp className="size-3" /> },
 }
 
@@ -43,7 +43,6 @@ export function HistoryDrawer({
             <FileClock className="size-5 text-zinc-400" />
           </div>
           <p className="mt-4 text-sm font-medium text-zinc-800">No drafts yet</p>
-          <p className="mt-1 text-[13px] text-zinc-500">Generated drafts, including your edits, will appear here.</p>
         </div>
       ) : (
         <ul className="space-y-2 p-3">
@@ -59,7 +58,7 @@ export function HistoryDrawer({
                   current ? 'bg-brand-50/50 ring-brand-200' : 'ring-zinc-200 hover:bg-zinc-50',
                 )}
               >
-                <button type="button" className="block w-full text-left" onClick={() => onOpen(d.id)}>
+                <div>
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <div className="truncate text-[13px] font-medium text-zinc-500">
@@ -88,7 +87,7 @@ export function HistoryDrawer({
                       </Badge>
                     )}
                   </div>
-                </button>
+                </div>
                 <div className="mt-2.5 flex items-center gap-1 border-t border-zinc-100 pt-2">
                   <Button size="sm" variant="ghost" onClick={() => onOpen(d.id)} icon={<Eye className="size-3.5" />}>
                     Open

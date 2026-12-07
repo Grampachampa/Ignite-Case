@@ -5,7 +5,7 @@ import { AlertTriangle, ChevronDown, Plus, X } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { FIELD_LABEL, isMissing, shortLabel } from '../lib/fields'
-import { formatDate, formatEur, formatNumber, formatPctLang } from '../lib/format'
+import { formatDate, formatEur, formatNumber, formatPctLang, quoteExcerpt } from '../lib/format'
 import { fieldLabelFor, labels, type Labels } from '../lib/i18n'
 import { cn } from '../lib/utils'
 import type { Confidence, CostCalculation, Draft, EligibilityVerdict, ExportMode, FieldKey, RDActivity } from '../types'
@@ -27,7 +27,8 @@ export function DraftDocument({ draft, mode, onChange }: { draft: Draft; mode: E
   const set = (patch: Partial<Draft>) => onChange({ ...draft, ...patch })
   const lang = draft.language
   const company = isMissing(draft.profile.company_name) ? null : String(draft.profile.company_name.value)
-  const meta = [company, draft.profile.claim_year === 'past' ? L.claimPast : L.claimCurrent, formatDate(draft.created_at, lang)].filter(Boolean)
+  const claimYear = isMissing(draft.profile.claim_year) ? null : String(draft.profile.claim_year.value)
+  const meta = [company, claimYear ? L.claimYearMeta(claimYear) : L.claimYearUnknown, formatDate(draft.created_at, lang)].filter(Boolean)
   const assessment = draft.kind === 'assessment'
   const showRdCallout = review && !assessment && draft.eligibility.genuine_rd === 'unsure'
 
@@ -385,6 +386,7 @@ function InputData({ draft, L }: { draft: Draft; L: Labels }) {
     if (isMissing(f)) return '—'
     if (typeof f.value === 'boolean') return f.value ? L.yes : L.no
     if (typeof f.value === 'number') {
+      if (k === 'claim_year') return String(f.value)
       if (k.endsWith('_eur')) return formatEur(f.value, lang)
       if (k.endsWith('_pct')) return formatPctLang(f.value / 100, lang)
       return formatNumber(f.value)
@@ -400,7 +402,7 @@ function InputData({ draft, L }: { draft: Draft; L: Labels }) {
         className="inline-flex items-center gap-1.5 rounded-md text-[13px] font-medium text-zinc-600 hover:text-zinc-900"
       >
         <ChevronDown className={cn('size-3.5 transition-transform', open && 'rotate-180')} />
-        {open ? L.hideInputs : L.showInputs(FIELD_KEYS.length + 1)}
+        {open ? L.hideInputs : L.showInputs(FIELD_KEYS.length)}
       </button>
       {open && (
         <table className="mt-3 w-full border-collapse text-left text-[13px]">
@@ -413,7 +415,14 @@ function InputData({ draft, L }: { draft: Draft; L: Labels }) {
                   <td className="w-[36%] py-2 pr-4 text-zinc-500">{fieldLabelFor(lang, k, FIELD_LABEL)}</td>
                   <td className={cn('py-2 pr-4 whitespace-pre-line text-zinc-900', k === 'project_description' && 'doc-serif text-[14px] leading-relaxed')}>
                     {value(k)}
-                    {src === 'estimated' && f.estimate_note && <div className="mt-0.5 text-[12px] text-zinc-500">{f.estimate_note}</div>}
+                    {src === 'extracted' && f.source_excerpt && (
+                      <div className="doc-serif mt-0.5 text-[12.5px] leading-snug text-zinc-500 italic" title={L.sourceQuote}>
+                        {quoteExcerpt(f.source_excerpt)}
+                      </div>
+                    )}
+                    {(src === 'estimated' || src === 'extracted') && f.estimate_note && (
+                      <div className="mt-0.5 text-[12px] text-zinc-500">{f.estimate_note}</div>
+                    )}
                   </td>
                   <td
                     className={cn(
@@ -426,12 +435,6 @@ function InputData({ draft, L }: { draft: Draft; L: Labels }) {
                 </tr>
               )
             })}
-            <tr className="border-b border-zinc-200/70">
-              <td className="py-2 pr-4 text-zinc-500">{L.claimYearField}</td>
-              <td className="py-2 text-zinc-900" colSpan={2}>
-                {p.claim_year === 'past' ? L.claimPast : L.claimCurrent}
-              </td>
-            </tr>
           </tbody>
         </table>
       )}

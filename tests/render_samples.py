@@ -29,8 +29,8 @@ def _u(v):
     return FieldValue(value=v, source=Source.user)
 
 
-def _x(v):
-    return FieldValue(value=v, source=Source.extracted)
+def _x(v, excerpt=None):
+    return FieldValue(value=v, source=Source.extracted, source_excerpt=excerpt)
 
 
 def _est(v, note):
@@ -42,7 +42,7 @@ def sample_profile(*, sme_unknown: bool = False, estimates: bool = False, regist
         company_name=_x("Beispiel Robotik GmbH"),
         registered_in_germany=_u(registered),
         company_activity=_x("Develops machine-vision guided robot cells for bin picking in automotive supply chains."),
-        employees=FieldValue() if sme_unknown else _x(48),
+        employees=FieldValue() if sme_unknown else _x(48, "We currently employ 48 people"),
         annual_revenue_eur=FieldValue() if sme_unknown else _x(7_500_000.0),
         project_description=_x(
             "Robust 6-DoF pose estimation of highly reflective metal parts in cluttered bins.\n\n"
@@ -64,7 +64,7 @@ def sample_profile(*, sme_unknown: bool = False, estimates: bool = False, regist
             if sme_unknown or estimates
             else _u(25_000.0)
         ),
-        claim_year="past" if sme_unknown else "current",
+        claim_year=_x(2023, "claim for the 2023 tax year") if sme_unknown else _u(2026),
     )
 
 

@@ -146,7 +146,8 @@ def test_html_claim_confidence_notes():
 def test_html_sme_unknown_german():
     html = render_html(sample_draft(language="de", sme_unknown=True), "review")
     for text in (
-        f"Antragsjahr: Vorjahr (2022–2025)",
+        "Antragsjahr 2023",
+        "claim for the 2023 tax year",  # verbatim source quote in the input appendix
         "Voraussichtliche Forschungszulage als KMU (35" + NB + "%)",
         "168.000",  # 35 % of 480,000 (estimate + missing excluded)
         "120.000",  # 25 %

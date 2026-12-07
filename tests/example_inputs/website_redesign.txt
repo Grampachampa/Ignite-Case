@@ -1,0 +1,5 @@
+Musterfeld Sensorik GmbH, Augsburg, makes vibration sensors for industrial pumps. 85 employees, annual revenue about EUR 14 million.
+
+They want to modernize their website from an old framework (Ruby on Rails) to a new, more modern one (React). It's unclear at the moment whether senior management will approve the final redesign, although several prototypes are currently being built out. The project was started in October 2026.
+
+Two engineers work on it, each about 60% of their time. For 2026 they expect about EUR 79,000 in personnel costs for that time, EUR 10,000 for an out-of-house designer, and EUR 300 for of the servers they use for hosting their website. They are claiming for 2026.

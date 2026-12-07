@@ -3,7 +3,7 @@
 import pytest
 from dotenv import load_dotenv
 
-from fzulg import service
+from fzulg import intake, service
 from fzulg.llm.anthropic_client import AnthropicLLM
 from fzulg.models import Source
 
@@ -27,7 +27,7 @@ def llm():
 
 
 def test_live_extract(llm):
-    res = service.extract(llm, [], DESCRIPTION, None)
+    res = intake.extract(llm, [], DESCRIPTION, None)
     p = res.profile
     assert "Robotik" in p.company_name.value
     assert p.employees.value == 48
@@ -41,8 +41,8 @@ def test_live_extract(llm):
 
 
 def test_live_estimate_and_draft(llm):
-    profile = service.extract(llm, [], DESCRIPTION, None).profile
-    profile = service.estimate(llm, profile).profile
+    profile = intake.extract(llm, [], DESCRIPTION, None).profile
+    profile = intake.estimate(llm, profile).profile
     for key in profile.estimated_fields():
         assert profile.field(key).estimate_note
     draft = service.generate_draft(llm, profile, "de")
@@ -51,10 +51,10 @@ def test_live_estimate_and_draft(llm):
 
 
 def test_live_no_invented_description(llm):
-    res = service.extract(llm, [], "ACME Ltd is a bakery in Leeds with 12 staff.", None)
+    res = intake.extract(llm, [], "ACME Ltd is a bakery in Leeds with 12 staff.", None)
     assert res.profile.project_description.missing
     assert res.profile.registered_in_germany.value in (False, None)
-    est = service.estimate(llm, make_profile(company_name="ACME Ltd")).profile
+    est = intake.estimate(llm, make_profile(company_name="ACME Ltd")).profile
     assert est.project_description.missing
     assert est.company_name.source == Source.user
 
@@ -69,7 +69,7 @@ personnel costs are about €160k and we pay an agency €40k for UX research.
 
 
 def test_live_routine_project_is_kept_and_assessed(llm):
-    profile = service.extract(llm, [], WEBSITE_TEXT, None).profile
+    profile = intake.extract(llm, [], WEBSITE_TEXT, None).profile
     # extraction must not discard a routine project description
     assert profile.project_description.value
     assert "checkout" in profile.project_description.value.lower()
@@ -89,7 +89,7 @@ def test_live_estimate_notes_are_english(llm):
         project_description=SAMPLE_PROJECT,
         project_headcount=6,
     )
-    est = service.estimate(llm, profile).profile
+    est = intake.estimate(llm, profile).profile
     notes = " ".join(est.field(k).estimate_note or "" for k in est.estimated_fields())
     assert notes, "expected at least one estimate"
     for german in (" die ", " und ", " der ", "Schätzung"):

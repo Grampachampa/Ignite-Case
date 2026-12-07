@@ -21,7 +21,7 @@ export function UploadZone({
   text,
   onTextChange,
   disabled,
-  textPlaceholder = 'Or paste a company description, website text, or meeting notes here…',
+  textPlaceholder = 'Paste source text',
   compact,
 }: {
   files: File[]
@@ -136,16 +136,12 @@ export function UploadZone({
       )}
 
       <div>
-        <div className="relative my-1 flex items-center gap-3 text-[11px] font-medium tracking-wide text-zinc-400 uppercase">
-          <span className="h-px flex-1 bg-zinc-200" />
-          and / or paste text
-          <span className="h-px flex-1 bg-zinc-200" />
-        </div>
         <textarea
           value={text}
           disabled={disabled}
           onChange={(e) => onTextChange(e.target.value)}
           rows={compact ? 4 : 6}
+          aria-label="Source text"
           placeholder={textPlaceholder}
           className="mt-2 block w-full resize-y rounded-lg bg-white px-3 py-2.5 text-sm leading-relaxed text-zinc-900 shadow-xs ring-1 ring-zinc-200 ring-inset placeholder:text-zinc-400 hover:ring-zinc-300 focus:ring-2 focus:ring-brand-500 focus:outline-none disabled:opacity-60"
         />

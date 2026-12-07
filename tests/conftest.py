@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import date
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -7,6 +9,8 @@ from fzulg.api import app, get_llm
 from fzulg.llm import FakeLLM
 from fzulg.llm.fake_client import SAMPLE_PROJECT
 from fzulg.models import CompanyProfile, FieldValue, Source
+
+CURRENT_YEAR = date.today().year
 
 
 @pytest.fixture
@@ -27,10 +31,9 @@ def client(fake_llm: FakeLLM):
 def make_profile(**values) -> CompanyProfile:
     """Build a profile; plain values become user-entered fields, FieldValue instances are used as-is."""
     fields = {}
-    claim_year = values.pop("claim_year", "current")
     for key, v in values.items():
         fields[key] = v if isinstance(v, FieldValue) else FieldValue(value=v, source=Source.user)
-    return CompanyProfile(**fields, claim_year=claim_year)
+    return CompanyProfile(**fields)
 
 
 @pytest.fixture
@@ -47,4 +50,5 @@ def full_profile() -> CompanyProfile:
         personnel_costs_eur=500_000.0,
         contractor_costs_eur=100_000.0,
         depreciation_eur=20_000.0,
+        claim_year=CURRENT_YEAR,
     )

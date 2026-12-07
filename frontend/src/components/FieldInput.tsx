@@ -1,8 +1,8 @@
-import { AlertTriangle, Check, FileText, Sparkles, X } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { AlertTriangle, Check, FileText, Info, Quote, Sparkles, X } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FieldSpec } from '../lib/fields'
 import { isMissing } from '../lib/fields'
-import { formatNumber } from '../lib/format'
+import { formatNumber, quoteExcerpt } from '../lib/format'
 import { cn } from '../lib/utils'
 import type { FieldPrimitive, FieldValue } from '../types'
 import { ProvenanceBadge } from './Provenance'
@@ -13,13 +13,14 @@ interface Props {
   spec: FieldSpec
   field: FieldValue
   onChange: (value: FieldPrimitive) => void
+  onValidationError?: (error: string | null) => void
   highlight?: boolean
   warning?: string | null
+  /** Status line from the backend (e.g. the claim-year check), shown under the field. */
+  status?: { tone: 'error' | 'warning' | 'info'; text: string } | null
   className?: string
   /** Accept an AI estimate as is (source becomes "user"). Shown only for unconfirmed estimates. */
   onConfirm?: () => void
-  /** The calculation uses this field, so an unconfirmed estimate is excluded from the headline figures. */
-  calcRelevant?: boolean
 }
 
 const baseInput =
@@ -29,10 +30,14 @@ const baseInput =
 const ringFor = (missing: boolean, error: boolean) =>
   error ? 'ring-red-400 focus:ring-red-500' : missing ? 'ring-amber-300 bg-amber-50/30' : 'ring-zinc-200 hover:ring-zinc-300'
 
-export function FieldInput({ spec, field, onChange, highlight, warning, className, onConfirm, calcRelevant }: Props) {
+export function FieldInput({ spec, field, onChange, onValidationError, highlight, warning, status, className, onConfirm }: Props) {
   const missing = isMissing(field)
   const unconfirmed = !missing && field.source === 'estimated'
   const [error, setError] = useState<string | null>(null)
+  const reportError = useCallback((message: string | null) => {
+    setError(message)
+    onValidationError?.(message)
+  }, [onValidationError])
   const id = `field-${spec.key}`
   const helpId = `${id}-help`
 
@@ -71,7 +76,7 @@ export function FieldInput({ spec, field, onChange, highlight, warning, classNam
     )
   } else {
     control = (
-      <NumberInput id={id} spec={spec} field={field} onChange={onChange} missing={missing} onError={setError} describedBy={helpId} />
+      <NumberInput id={id} spec={spec} field={field} onChange={onChange} missing={missing} onError={reportError} describedBy={helpId} />
     )
   }
 
@@ -99,7 +104,7 @@ export function FieldInput({ spec, field, onChange, highlight, warning, classNam
           )}
         </div>
       </div>
-      {control}
+      {spec.type === 'year' ? <div className="w-24">{control}</div> : control}
       <div id={helpId}>
         {error && (
           <p className="mt-1.5 flex items-center gap-1.5 text-xs text-red-600">
@@ -111,14 +116,53 @@ export function FieldInput({ spec, field, onChange, highlight, warning, classNam
             <AlertTriangle className="size-3.5 shrink-0" /> {warning}
           </p>
         )}
-        {!missing && (field.estimate_note || unconfirmed) && <EstimateNote field={field} calcRelevant={!!calcRelevant} />}
+        {!error && status && <StatusLine {...status} />}
+        {!missing && field.source === 'extracted' && (field.source_excerpt || field.estimate_note) && <SourceNote field={field} />}
+        {!missing && field.source !== 'extracted' && (field.estimate_note || unconfirmed) && (
+          <EstimateNote field={field} />
+        )}
         {spec.help && spec.type !== 'text' && <p className="mt-1.5 text-xs leading-relaxed text-zinc-500">{spec.help}</p>}
       </div>
     </div>
   )
 }
 
-function EstimateNote({ field, calcRelevant }: { field: FieldValue; calcRelevant: boolean }) {
+const STATUS_STYLE = {
+  error: { cls: 'text-red-600', Icon: X },
+  warning: { cls: 'text-amber-700', Icon: AlertTriangle },
+  info: { cls: 'text-zinc-600', Icon: Info },
+} as const
+
+function StatusLine({ tone, text }: { tone: keyof typeof STATUS_STYLE; text: string }) {
+  const { cls, Icon } = STATUS_STYLE[tone]
+  return (
+    <p role={tone === 'error' ? 'alert' : undefined} className={cn('mt-1.5 flex gap-1.5 text-xs leading-relaxed', cls)}>
+      <Icon className={cn('mt-0.5 size-3.5 shrink-0', tone === 'info' && 'text-zinc-400')} /> <span>{text}</span>
+    </p>
+  )
+}
+
+/** Extracted values: the verbatim source quote and, if the value was converted, the conversion note. */
+function SourceNote({ field }: { field: FieldValue }) {
+  return (
+    <div className="mt-1.5 space-y-0.5 border-l-2 border-sky-200 pl-2 text-xs leading-relaxed">
+      {field.source_excerpt && (
+        <p className="flex gap-1.5 text-zinc-500" title={field.source_excerpt}>
+          <Quote className="mt-0.5 size-3 shrink-0 text-sky-400" aria-label="Source quote" />
+          <span className="line-clamp-2 italic">{quoteExcerpt(field.source_excerpt)}</span>
+        </p>
+      )}
+      {field.estimate_note && (
+        <p className="flex gap-1.5 text-sky-800">
+          <FileText className="mt-0.5 size-3 shrink-0 text-sky-500" />
+          <span>{field.estimate_note}</span>
+        </p>
+      )}
+    </div>
+  )
+}
+
+function EstimateNote({ field }: { field: FieldValue }) {
   const estimated = field.source === 'estimated'
   return (
     <div
@@ -129,11 +173,7 @@ function EstimateNote({ field, calcRelevant }: { field: FieldValue; calcRelevant
     >
       {estimated ? <Sparkles className="mt-0.5 size-3.5 shrink-0" /> : <FileText className="mt-0.5 size-3.5 shrink-0" />}
       <span>
-        <span className="font-medium">{estimated ? 'AI estimate: ' : 'Note: '}</span>
         {field.estimate_note ?? 'Estimated from the known facts.'}
-        {estimated && calcRelevant && (
-          <span className="mt-0.5 block text-violet-700/80">Not counted in the tax credit until you confirm it.</span>
-        )}
       </span>
     </div>
   )
@@ -155,7 +195,6 @@ function TextArea({
   describedBy: string
 }) {
   const value = typeof field.value === 'string' ? field.value : ''
-  const words = value.trim() ? value.trim().split(/\s+/).length : 0
   return (
     <div>
       {spec.help && <p className="-mt-0.5 mb-2 text-xs leading-relaxed text-zinc-500">{spec.help}</p>}
@@ -163,18 +202,18 @@ function TextArea({
         id={id}
         aria-describedby={describedBy}
         value={value}
-        rows={7}
+        rows={5}
         placeholder={spec.placeholder}
         onChange={(e) => onChange(e.target.value.trim() === '' ? null : e.target.value)}
-        className={cn(baseInput, 'min-h-40 resize-y px-3 py-2.5 leading-relaxed', ringFor(missing, false))}
+        className={cn(baseInput, 'resize-y px-3 py-2.5 leading-relaxed', ringFor(missing, false))}
       />
-      <div className="mt-1 flex justify-end text-[11px] text-zinc-400 tabular">{words} words</div>
     </div>
   )
 }
 
 function formatForDisplay(v: FieldPrimitive, type: FieldSpec['type']) {
   if (typeof v !== 'number') return ''
+  if (type === 'year') return String(v)
   if (type === 'pct') return String(Math.round(v * 100) / 100)
   return formatNumber(v)
 }
@@ -196,7 +235,8 @@ function NumberInput({
   onError: (e: string | null) => void
   describedBy: string
 }) {
-  const isInt = spec.type === 'int'
+  const isYear = spec.type === 'year'
+  const isInt = spec.type === 'int' || isYear
   const [text, setText] = useState(() => formatForDisplay(field.value, spec.type))
   const [localError, setLocalError] = useState<string | null>(null)
   const [hint, setHint] = useState<string | null>(null)
@@ -210,9 +250,9 @@ function NumberInput({
       setLocalError(null)
       onError(null)
     }
-  }, [field.value, spec.type, onError])
+  }, [field, spec.type, onError])
 
-  const allowed = isInt ? /^[\d,]*$/ : /^[\d,]*\.?\d*$/
+  const allowed = isYear ? /^\d{0,4}$/ : isInt ? /^[\d,]*$/ : /^[\d,]*\.?\d*$/
 
   const flashHint = (h: string) => {
     setHint(h)
@@ -224,6 +264,7 @@ function NumberInput({
     const s = raw.replace(/\s/g, '')
     if (!allowed.test(s)) {
       if (s.includes('-')) flashHint('Negative values are not allowed')
+      else if (isYear && /^\d{5,}$/.test(s)) flashHint('Four digits, e.g. ' + new Date().getFullYear())
       else if (isInt && /[.]/.test(s)) flashHint('Whole numbers only')
       else flashHint('Numbers only')
       return
@@ -239,6 +280,7 @@ function NumberInput({
     const n = Number(plain)
     let err: string | null = null
     if (!Number.isFinite(n)) err = 'Enter a valid number'
+    else if (isYear && (plain.length < 4 || n < 1000)) err = 'Enter a four-digit year'
     else if (spec.type === 'pct' && n > 100) err = 'Must be between 0 and 100 — not saved'
     else if (n > 1e12) err = 'Value is unrealistically large — not saved'
     setLocalError(err)

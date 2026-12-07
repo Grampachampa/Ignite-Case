@@ -1,0 +1,84 @@
+name: Deploy reviewer app
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fzulg-cloud-run
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.13.6'
+      - name: Build and lint frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+          npm run lint
+      - name: Test API, browser workflows, and exports
+        run: |
+          uv sync --locked
+          uv run --locked playwright install --with-deps chromium
+          uv run --locked pytest
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      PROJECT: ${{ vars.FZULG_GCP_PROJECT }}
+      REGION: europe-west1
+      SERVICE: fzulg-demo
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          workload_identity_provider: ${{ vars.FZULG_WIF_PROVIDER }}
+          service_account: ${{ vars.FZULG_GCP_DEPLOYER }}
+          project_id: ${{ vars.FZULG_GCP_PROJECT }}
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+      - name: Verify the new revision before sending it traffic
+        shell: bash
+        run: |
+          tag="ci-${GITHUB_RUN_ID}"
+          args=(--quiet --project "$PROJECT" --region "$REGION")
+          describe() { gcloud run services describe "$SERVICE" "${args[@]}" --format=json; }
+          verify_gate() {
+            local url="$1"
+            curl --fail --silent --show-error --max-time 40 "$url/auth/config" |
+              jq --exit-status --arg project "$PROJECT" '.firebase.projectId == $project' >/dev/null
+            test "$(curl --silent --show-error --max-time 40 --output /dev/null --write-out '%{http_code}' \
+              --request POST --header 'Content-Type: application/json' --data '{}' "$url/api/draft")" = 401
+          }
+
+          live_url="$(describe | jq -er '.status.url')"
+          trap 'gcloud run services update-traffic "$SERVICE" "${args[@]}" --remove-tags="$tag" || true' EXIT
+          gcloud run deploy "$SERVICE" "${args[@]}" --source=. --no-traffic --tag="$tag" \
+            --service-account="fzulg-demo-runtime@$PROJECT.iam.gserviceaccount.com" \
+            --build-service-account="projects/$PROJECT/serviceAccounts/fzulg-demo-build@$PROJECT.iam.gserviceaccount.com"
+          traffic="$(describe)"
+          candidate="$(jq -er --arg tag "$tag" '.status.traffic[] | select(.tag == $tag) | .url' <<< "$traffic")"
+          revision="$(jq -er --arg tag "$tag" '.status.traffic[] | select(.tag == $tag) | .revisionName' <<< "$traffic")"
+          verify_gate "$candidate"
+          gcloud run services update-traffic "$SERVICE" "${args[@]}" --to-revisions="$revision=100"
+          verify_gate "$live_url"
+          echo "Deployed $revision at $live_url" >> "$GITHUB_STEP_SUMMARY"

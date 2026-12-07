@@ -49,7 +49,7 @@ def _document_blocks(documents: list[SourceDocument]) -> list[dict]:
 class AnthropicLLM:
     """LLM client backed by Claude via the official SDK and structured outputs."""
 
-    def __init__(self, client: anthropic.Anthropic | None = None, model: str = DEFAULT_MODEL):
+    def __init__(self, client: anthropic.Anthropic | None = None, model: str = DEFAULT_MODEL) -> None:
         self._client = client or anthropic.Anthropic()
         self._model = model
 

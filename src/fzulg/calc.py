@@ -12,7 +12,9 @@ Nothing in here touches the LLM. Rules (simplified, as specified for this tool):
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
 
+from .claim_year import check_claim_year, claim_year_window
 from .models import (
     COST_FIELDS,
     FIELD_SPECS,
@@ -35,7 +37,6 @@ SME_MAX_EMPLOYEES_EXCLUSIVE = 250
 SME_MAX_REVENUE = 50_000_000.0
 
 SME_FIELDS = ("employees", "annual_revenue_eur")
-
 
 def _num(profile: CompanyProfile, key: str, *, include_estimates: bool) -> float | None:
     v = profile.value(key)
@@ -104,7 +105,7 @@ def _labels(keys: list[str]) -> str:
     return ", ".join(FIELD_SPECS[k][1] for k in keys)
 
 
-def calculate(profile: CompanyProfile) -> CostCalculation:
+def calculate(profile: CompanyProfile, today: date | None = None) -> CostCalculation:
     """Headline figures from confirmed values only; unconfirmed AI estimates feed ``scenario``."""
     f = _figures(profile, include_estimates=False)
 
@@ -144,6 +145,13 @@ def calculate(profile: CompanyProfile) -> CostCalculation:
     if f.eligible == 0:
         warnings.append("Eligible costs are zero — no tax credit can be computed.")
 
+    today = today or date.today()
+    year = profile.value("claim_year")
+    year_status, year_message = check_claim_year(int(year) if year is not None else None, today)
+    year_lo, year_hi = claim_year_window(today)
+    if year_status == "out_of_window":
+        warnings.append(year_message)
+
     if missing_costs:
         confidence, reason = "weak", "One or more cost components are missing and were counted as 0."
     elif any(k in COST_FIELDS for k in estimated):
@@ -173,6 +181,10 @@ def calculate(profile: CompanyProfile) -> CostCalculation:
         warnings=warnings,
         confidence=confidence,
         confidence_reason=reason,
+        claim_year_status=year_status,
+        claim_year_message=year_message,
+        claim_year_min=year_lo,
+        claim_year_max=year_hi,
     )
 
 
