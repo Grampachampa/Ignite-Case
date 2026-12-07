@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import pytest
+from fastapi.testclient import TestClient
 
+from fzulg.api import app, get_llm
 from fzulg.llm import FakeLLM
 from fzulg.models import CompanyProfile, FieldValue, Source
 
@@ -9,6 +11,16 @@ from fzulg.models import CompanyProfile, FieldValue, Source
 @pytest.fixture
 def fake_llm() -> FakeLLM:
     return FakeLLM()
+
+
+@pytest.fixture
+def client(fake_llm: FakeLLM):
+    """API client with the LLM dependency replaced by the deterministic FakeLLM."""
+    app.dependency_overrides[get_llm] = lambda: fake_llm
+    try:
+        yield TestClient(app)
+    finally:
+        app.dependency_overrides.clear()
 
 
 def make_profile(**values) -> CompanyProfile:
