@@ -1,4 +1,4 @@
-import { ArrowRight, CircleCheck, CircleDashed, FileUp, Languages, Sparkles, Wand2 } from 'lucide-react'
+import { ArrowRight, CheckCheck, CircleCheck, CircleDashed, FileUp, Languages, Sparkles, Wand2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { CalcPanel } from '../components/CalcPanel'
@@ -10,18 +10,19 @@ import { useConfirm } from '../components/ui/confirm'
 import { Modal } from '../components/ui/dialog'
 import { Segmented } from '../components/ui/segmented'
 import { Tooltip } from '../components/ui/tooltip'
-import { api, errorMessage } from '../lib/api'
-import { emptyField, FIELD_LABEL, FIELD_SPECS, FORM_SECTIONS, isMissing, missingFields, numValue } from '../lib/fields'
+import { ErrorList } from '../components/ErrorList'
+import { api } from '../lib/api'
+import { confirmFields, emptyField, estimatedFields, FIELD_LABEL, FIELD_SPECS, FORM_SECTIONS, isMissing, missingFields, numValue } from '../lib/fields'
 import { cn } from '../lib/utils'
 import type { CompanyProfile, CostCalculation, ExtractResponse, FieldKey, FieldPrimitive, Language } from '../types'
-import { FIELD_KEYS } from '../types'
+import { CALC_FIELDS, FIELD_KEYS } from '../types'
 
 const WIDE: FieldKey[] = ['company_activity', 'project_description']
 
 function useLiveCalculation(profile: CompanyProfile) {
   const [calc, setCalc] = useState<CostCalculation | null>(null)
   const [loading, setLoading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<unknown>(null)
   const key = JSON.stringify(profile)
 
   useEffect(() => {
@@ -35,7 +36,7 @@ function useLiveCalculation(profile: CompanyProfile) {
           setError(null)
         })
         .catch((e) => {
-          if (!ctrl.signal.aborted) setError(errorMessage(e))
+          if (!ctrl.signal.aborted) setError(e)
         })
         .finally(() => {
           if (!ctrl.signal.aborted) setLoading(false)
@@ -75,6 +76,7 @@ export function FormScreen({
   const highlightTimer = useRef<number | undefined>(undefined)
 
   const missing = useMemo(() => missingFields(profile), [profile])
+  const estimated = useMemo(() => estimatedFields(profile), [profile])
   const filled = FIELD_KEYS.length - missing.length
   const noDescription = isMissing(profile.project_description)
 
@@ -84,6 +86,30 @@ export function FormScreen({
       // Editing by hand => source "user", note cleared. Clearing => value/source null.
       [k]: value === null ? emptyField() : { value, source: 'user', estimate_note: null },
     }))
+
+  const confirmEstimate = (k: FieldKey) => onProfileChange((p) => confirmFields(p, [k]))
+
+  const confirmAllEstimates = async () => {
+    const keys = estimated
+    const ok = await confirm({
+      title: `Confirm ${keys.length} AI estimate${keys.length === 1 ? '' : 's'}?`,
+      description: (
+        <div className="space-y-2">
+          <p>Each value will be treated as your own input: the AI note is removed and the value counts toward the tax credit.</p>
+          <ul className="list-disc pl-5 text-zinc-700">
+            {keys.map((k) => (
+              <li key={k}>{FIELD_LABEL(k)}</li>
+            ))}
+          </ul>
+          <p>Only confirm values you have checked with the client.</p>
+        </div>
+      ),
+      confirmLabel: `Confirm ${keys.length === 1 ? 'estimate' : 'all estimates'}`,
+    })
+    if (!ok) return
+    onProfileChange((p) => confirmFields(p, keys))
+    toast.success(`Confirmed ${keys.length} estimate${keys.length === 1 ? '' : 's'}`)
+  }
 
   const applyFilled = (resp: ExtractResponse) => {
     const keys = resp.filled_fields.filter((k): k is FieldKey => (FIELD_KEYS as readonly string[]).includes(k))
@@ -117,7 +143,7 @@ export function FormScreen({
       if (keys.length) toast.success(`Filled ${keys.length} missing field${keys.length === 1 ? '' : 's'} from the document`, { description: keys.map(FIELD_LABEL).join(', ') })
       else toast.info('No additional information found', { description: 'The document did not contain values for the missing fields.' })
     } catch (e) {
-      toast.error('Extraction failed', { description: errorMessage(e) })
+      toast.error('Extraction failed', { description: <ErrorList error={e} /> })
     } finally {
       setBusy(null)
     }
@@ -143,7 +169,7 @@ export function FormScreen({
       if (keys.length) toast.success(`Estimated ${keys.length} field${keys.length === 1 ? '' : 's'}`, { description: 'Review the notes under each estimated field.' })
       else toast.info('Nothing could be estimated', { description: 'There is not enough information to estimate the remaining fields.' })
     } catch (e) {
-      toast.error('Estimation failed', { description: errorMessage(e) })
+      toast.error('Estimation failed', { description: <ErrorList error={e} /> })
     } finally {
       setBusy(null)
     }
@@ -204,6 +230,13 @@ export function FormScreen({
             )}
           </div>
           <div className="ml-auto flex flex-wrap items-center gap-2">
+            {estimated.length > 0 && (
+              <Tooltip content="Unconfirmed AI estimates are not counted in the tax credit.">
+                <Button variant="secondary" onClick={confirmAllEstimates} disabled={!!busy || generating} icon={<CheckCheck className="size-4 text-violet-600" />}>
+                  Confirm {estimated.length} estimate{estimated.length === 1 ? '' : 's'}
+                </Button>
+              </Tooltip>
+            )}
             <Button
               variant="secondary"
               size="md"
@@ -259,6 +292,8 @@ export function FormScreen({
                       onChange={(v) => setField(k, v)}
                       highlight={highlight.has(k)}
                       warning={k === 'project_headcount' ? headcountWarning : null}
+                      onConfirm={() => confirmEstimate(k)}
+                      calcRelevant={CALC_FIELDS.includes(k)}
                       className={WIDE.includes(k) ? 'sm:col-span-2' : undefined}
                     />
                   ))}
@@ -325,7 +360,7 @@ export function FormScreen({
         </div>
 
         <aside className="lg:sticky lg:top-[8.5rem] lg:max-h-[calc(100vh-9.5rem)] lg:self-start lg:overflow-y-auto lg:rounded-xl">
-          <CalcPanel calc={calc} loading={calcLoading} error={calcError} />
+          <CalcPanel calc={calc} loading={calcLoading} error={calcError} onJumpToField={scrollToField} />
         </aside>
       </div>
 

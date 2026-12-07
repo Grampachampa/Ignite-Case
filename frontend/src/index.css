@@ -1,9 +1,11 @@
 @import 'tailwindcss';
 @import '@fontsource-variable/inter';
+@import '@fontsource-variable/source-serif-4/opsz.css';
+@import '@fontsource-variable/source-serif-4/opsz-italic.css';
 
 @theme {
   --font-sans: 'Inter Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
-  --font-serif: 'Iowan Old Style', 'Charter', 'Georgia', ui-serif, serif;
+  --font-serif: 'Source Serif 4 Variable', 'Iowan Old Style', 'Charter', 'Georgia', ui-serif, serif;
 
   --color-brand-50: oklch(0.97 0.02 275);
   --color-brand-100: oklch(0.93 0.04 275);
@@ -50,4 +52,11 @@
 
 .tabular {
   font-variant-numeric: tabular-nums;
+}
+
+/* Draft document: serif body text with real paragraph rhythm. */
+.doc-serif {
+  font-family: var(--font-serif);
+  font-optical-sizing: auto;
+  font-feature-settings: normal;
 }

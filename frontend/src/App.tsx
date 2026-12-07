@@ -5,10 +5,11 @@ import { HistoryDrawer } from './components/HistoryDrawer'
 import { Button } from './components/ui/button'
 import { ConfirmProvider, useConfirm } from './components/ui/confirm'
 import { Tooltip, TooltipProvider } from './components/ui/tooltip'
-import { api, errorMessage, MOCK_MODE } from './lib/api'
-import { emptyProfile, hasAnyValue, normalizeProfile } from './lib/fields'
+import { ErrorList } from './components/ErrorList'
+import { api, MOCK_MODE } from './lib/api'
+import { emptyProfile, hasAnyValue, normalizeProfile, sameProfile } from './lib/fields'
 import type { Screen, StoredDraft, WorkingState } from './lib/storage'
-import { clearWorking, loadDrafts, loadWorking, saveDrafts, saveWorking } from './lib/storage'
+import { clearWorking, loadDrafts, loadWorking, normalizeDraft, saveDrafts, saveWorking } from './lib/storage'
 import { cn } from './lib/utils'
 import { DraftScreen } from './screens/DraftScreen'
 import { FormScreen } from './screens/FormScreen'
@@ -71,14 +72,18 @@ function Workspace() {
     }
     setGenerating(true)
     try {
-      const draft = await api.draft(profile, language)
-      const entry: StoredDraft = { draft: { ...draft, profile: normalizeProfile(draft.profile) }, edited: false, updated_at: new Date().toISOString() }
+      const draft = normalizeDraft(await api.draft(profile, language))
+      const entry: StoredDraft = { draft, edited: false, updated_at: new Date().toISOString() }
       setDrafts((list) => [entry, ...list.filter((d) => d.draft.id !== draft.id)])
       setWorking((w) => ({ ...w, currentDraftId: draft.id, screen: 'draft' }))
       window.scrollTo({ top: 0 })
-      toast.success('Draft generated', { description: 'Review the highlighted sections, then export.' })
+      if (draft.kind === 'assessment')
+        toast.info('Preliminary assessment generated', {
+          description: 'The facts do not support an R&D claim as they stand. The memo explains why and what could change that.',
+        })
+      else toast.success('Draft generated', { description: 'Review the sections flagged in the margin, then export.' })
     } catch (e) {
-      toast.error('Draft generation failed', { description: errorMessage(e) })
+      toast.error('Draft generation failed', { description: <ErrorList error={e} /> })
     } finally {
       setGenerating(false)
     }
@@ -87,6 +92,35 @@ function Workspace() {
   const updateDraft = useCallback((d: Draft) => {
     setDrafts((list) => list.map((s) => (s.draft.id === d.id ? { draft: d, edited: true, updated_at: new Date().toISOString() } : s)))
   }, [])
+
+  /**
+   * From a draft, "Inputs" shows the inputs that draft was generated from. An empty or identical
+   * form is simply (re)loaded; a form holding other inputs is only replaced after asking.
+   */
+  const goToInputs = async () => {
+    if (screen !== 'draft' || !current) return go('form')
+    const d = current.draft
+    const load = () =>
+      setWorking((w) => ({ ...w, profile: normalizeProfile(d.profile), language: d.language, screen: 'form' }))
+    if (!hasAnyValue(working.profile) || sameProfile(working.profile, d.profile)) {
+      load()
+      window.scrollTo({ top: 0 })
+      return
+    }
+    const choice = await confirm({
+      title: 'Show the inputs of this draft?',
+      description:
+        'The form currently holds different inputs than the ones this draft was generated from. Replace the form with the draft’s inputs, or keep the current form?',
+      confirmLabel: 'Use draft’s inputs',
+      cancelLabel: 'Keep current form',
+    })
+    if (choice === null) return // dismissed: stay on the draft
+    if (choice) {
+      load()
+      toast.success('Inputs loaded', { description: 'The form now shows the inputs this draft was generated from.' })
+    } else go('form')
+    window.scrollTo({ top: 0 })
+  }
 
   const openDraft = (id: string) => {
     setWorking((w) => ({ ...w, currentDraftId: id, screen: 'draft' }))
@@ -146,21 +180,23 @@ function Workspace() {
     })
   }
 
+  // Once a case is in progress, Start is no longer a step: "New case" is the only way back.
   const steps: { id: Screen; label: string; enabled: boolean }[] = [
-    { id: 'start', label: 'Start', enabled: true },
+    ...(screen === 'start' ? [{ id: 'start' as const, label: 'Start', enabled: true }] : []),
     { id: 'form', label: 'Inputs', enabled: screen !== 'start' || hasAnyValue(working.profile) },
-    { id: 'draft', label: 'Draft', enabled: !!current },
+    { id: 'draft', label: current?.draft.kind === 'assessment' ? 'Assessment' : 'Draft', enabled: !!current },
   ]
+  const goStep = (s: Screen) => (s === 'form' ? goToInputs() : go(s))
   const stepIndex = steps.findIndex((s) => s.id === screen)
 
   return (
     <div className="min-h-screen">
       <header className="sticky top-0 z-30 h-14 border-b border-zinc-200/80 bg-white/90 backdrop-blur">
         <div className="mx-auto flex h-full max-w-7xl items-center gap-4 px-4 sm:px-6">
-          <button type="button" onClick={() => go(hasAnyValue(working.profile) ? 'form' : 'start')} className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2.5">
             <img src="/favicon.svg" alt="" className="size-7" />
             <span className="text-[15px] font-semibold tracking-tight">FZulG Draft Assistant</span>
-          </button>
+          </div>
 
           <nav className="ml-4 hidden items-center gap-1 md:flex" aria-label="Progress">
             {steps.map((s, i) => (
@@ -169,7 +205,8 @@ function Workspace() {
                 <button
                   type="button"
                   disabled={!s.enabled || generating}
-                  onClick={() => go(s.id)}
+                  onClick={() => s.id !== screen && goStep(s.id)}
+                  aria-current={s.id === screen ? 'step' : undefined}
                   className={cn(
                     'flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[13px] font-medium transition-colors',
                     s.id === screen ? 'bg-zinc-900 text-white' : s.enabled ? 'text-zinc-600 hover:bg-zinc-100' : 'text-zinc-300',
@@ -242,7 +279,7 @@ function Workspace() {
             key={current.draft.id}
             stored={current}
             onChange={updateDraft}
-            onBack={() => go('form')}
+            onBack={goToInputs}
             regenerating={generating}
             onRegenerate={() => generate(current.draft.profile, current.draft.language, current)}
           />
@@ -265,7 +302,7 @@ function Workspace() {
 }
 
 function GeneratingOverlay({ language }: { language: Language }) {
-  const steps = ['Framing the project', 'Stating the technical uncertainty', 'Listing qualifying R&D activities', 'Assessing eligibility']
+  const steps = ['Assessing the R&D character', 'Framing the project', 'Stating the technical uncertainty', 'Listing qualifying R&D activities']
   const [i, setI] = useState(0)
   useEffect(() => {
     const t = window.setInterval(() => setI((x) => Math.min(x + 1, steps.length - 1)), 1800)

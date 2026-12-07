@@ -1,4 +1,4 @@
-import { AlertTriangle, FileText, Sparkles, X } from 'lucide-react'
+import { AlertTriangle, Check, FileText, Sparkles, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { FieldSpec } from '../lib/fields'
 import { isMissing } from '../lib/fields'
@@ -7,6 +7,7 @@ import { cn } from '../lib/utils'
 import type { FieldPrimitive, FieldValue } from '../types'
 import { ProvenanceBadge } from './Provenance'
 import { Segmented } from './ui/segmented'
+import { Tooltip } from './ui/tooltip'
 
 interface Props {
   spec: FieldSpec
@@ -15,6 +16,10 @@ interface Props {
   highlight?: boolean
   warning?: string | null
   className?: string
+  /** Accept an AI estimate as is (source becomes "user"). Shown only for unconfirmed estimates. */
+  onConfirm?: () => void
+  /** The calculation uses this field, so an unconfirmed estimate is excluded from the headline figures. */
+  calcRelevant?: boolean
 }
 
 const baseInput =
@@ -24,8 +29,9 @@ const baseInput =
 const ringFor = (missing: boolean, error: boolean) =>
   error ? 'ring-red-400 focus:ring-red-500' : missing ? 'ring-amber-300 bg-amber-50/30' : 'ring-zinc-200 hover:ring-zinc-300'
 
-export function FieldInput({ spec, field, onChange, highlight, warning, className }: Props) {
+export function FieldInput({ spec, field, onChange, highlight, warning, className, onConfirm, calcRelevant }: Props) {
   const missing = isMissing(field)
+  const unconfirmed = !missing && field.source === 'estimated'
   const [error, setError] = useState<string | null>(null)
   const id = `field-${spec.key}`
   const helpId = `${id}-help`
@@ -78,7 +84,20 @@ export function FieldInput({ spec, field, onChange, highlight, warning, classNam
         <label htmlFor={id} className="text-[13px] font-medium text-zinc-800">
           {spec.label}
         </label>
-        <ProvenanceBadge field={field} />
+        <div className="flex items-center gap-1.5">
+          <ProvenanceBadge field={field} />
+          {unconfirmed && onConfirm && (
+            <Tooltip content="Accept this estimate as your value. Editing the value also confirms it.">
+              <button
+                type="button"
+                onClick={onConfirm}
+                className="inline-flex h-5 items-center gap-1 rounded-full px-2 text-[11px] font-medium text-violet-700 ring-1 ring-violet-300 ring-inset transition-colors hover:bg-violet-600 hover:text-white hover:ring-violet-600"
+              >
+                <Check className="size-3" /> Confirm
+              </button>
+            </Tooltip>
+          )}
+        </div>
       </div>
       {control}
       <div id={helpId}>
@@ -92,14 +111,14 @@ export function FieldInput({ spec, field, onChange, highlight, warning, classNam
             <AlertTriangle className="size-3.5 shrink-0" /> {warning}
           </p>
         )}
-        {!missing && field.estimate_note && <EstimateNote field={field} />}
+        {!missing && (field.estimate_note || unconfirmed) && <EstimateNote field={field} calcRelevant={!!calcRelevant} />}
         {spec.help && spec.type !== 'text' && <p className="mt-1.5 text-xs leading-relaxed text-zinc-500">{spec.help}</p>}
       </div>
     </div>
   )
 }
 
-function EstimateNote({ field }: { field: FieldValue }) {
+function EstimateNote({ field, calcRelevant }: { field: FieldValue; calcRelevant: boolean }) {
   const estimated = field.source === 'estimated'
   return (
     <div
@@ -111,7 +130,10 @@ function EstimateNote({ field }: { field: FieldValue }) {
       {estimated ? <Sparkles className="mt-0.5 size-3.5 shrink-0" /> : <FileText className="mt-0.5 size-3.5 shrink-0" />}
       <span>
         <span className="font-medium">{estimated ? 'AI estimate: ' : 'Note: '}</span>
-        {field.estimate_note}
+        {field.estimate_note ?? 'Estimated from the known facts.'}
+        {estimated && calcRelevant && (
+          <span className="mt-0.5 block text-violet-700/80">Not counted in the tax credit until you confirm it.</span>
+        )}
       </span>
     </div>
   )

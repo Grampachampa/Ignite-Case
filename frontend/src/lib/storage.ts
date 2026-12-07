@@ -1,4 +1,4 @@
-import type { CompanyProfile, Draft, Language } from '../types'
+import type { CompanyProfile, Draft, ExportMode, Language } from '../types'
 import { normalizeProfile } from './fields'
 
 export type Screen = 'start' | 'form' | 'draft'
@@ -79,7 +79,43 @@ export function loadDrafts(): StoredDraft[] {
   if (!Array.isArray(list)) return []
   return list
     .filter((d) => d && d.draft && typeof d.draft.id === 'string')
-    .map((d) => ({ ...d, draft: { ...d.draft, profile: normalizeProfile(d.draft.profile) } }))
+    .map((d) => ({ ...d, draft: normalizeDraft(d.draft) }))
+}
+
+/** Fills fields that drafts stored by older versions (or a partial API response) may lack. */
+export function normalizeDraft(d: Draft): Draft {
+  const kind = d.kind === 'assessment' ? 'assessment' : 'claim'
+  return {
+    ...d,
+    kind,
+    language: d.language === 'de' ? 'de' : 'en',
+    profile: normalizeProfile(d.profile),
+    technical_uncertainty: d.technical_uncertainty ?? null,
+    rd_activities: d.rd_activities ? { ...d.rd_activities, items: d.rd_activities.items ?? [] } : null,
+    calculation: d.calculation
+      ? { ...d.calculation, estimated_inputs: d.calculation.estimated_inputs ?? [], scenario: d.calculation.scenario ?? null }
+      : null,
+    assessment: d.assessment ? { ...d.assessment, what_would_change: d.assessment.what_would_change ?? [] } : null,
+    notes: d.notes ?? [],
+  }
+}
+
+const DOC_MODE_KEY = 'fzulg.docMode.v1'
+
+export function loadDocMode(): ExportMode {
+  try {
+    return localStorage.getItem(DOC_MODE_KEY) === 'clean' ? 'clean' : 'review'
+  } catch {
+    return 'review'
+  }
+}
+
+export function saveDocMode(mode: ExportMode) {
+  try {
+    localStorage.setItem(DOC_MODE_KEY, mode)
+  } catch {
+    /* per-browser convenience only */
+  }
 }
 
 export const saveDrafts = (list: StoredDraft[]) => write(DRAFTS_KEY, list)
