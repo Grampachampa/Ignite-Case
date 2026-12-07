@@ -45,11 +45,13 @@ Locally-run web app that helps a consultant prepare a BSFZ application draft
 | `personnel_costs_eur` | float ≥ 0 | entered directly (or LLM-extracted/estimated) |
 | `contractor_costs_eur` | float ≥ 0 | |
 | `depreciation_eur` | float ≥ 0 | assumed: equipment used exclusively for the project |
+| `claim_year` | int year | claimable window: 2020 onwards, up to 4 years back; never estimated |
 
-Each field is a `FieldValue {value, source, estimate_note}`. Types and ranges are
-validated server-side on every endpoint (invalid profile → HTTP 422).
-Non-field settings: `claim_year` (`current` \| `past` — past = one of the previous
-4 years; same rules assumed, note added), `language` (`en` default \| `de`).
+Each field is a `FieldValue {value, source, estimate_note, source_excerpt}`. The optional excerpt
+quotes a single readable source. The API checks types and ranges on every endpoint and returns
+HTTP 422 for invalid profiles. Years before the window block draft generation. Claim drafts flag
+missing years and give review notes for past or future years. Draft language defaults to `en` and
+can be set to `de`.
 
 **Project description rule:** the LLM may *frame* facts well, but must never
 invent a project description. If the sources contain none, it stays null and
