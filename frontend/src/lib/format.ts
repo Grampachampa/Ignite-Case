@@ -29,18 +29,6 @@ export function formatDate(iso: string, lang: 'en' | 'de' = 'en', withTime = fal
   })
 }
 
-export function relativeTime(iso: string) {
-  const d = new Date(iso).getTime()
-  if (Number.isNaN(d)) return ''
-  const s = Math.round((Date.now() - d) / 1000)
-  if (s < 60) return 'just now'
-  const m = Math.round(s / 60)
-  if (m < 60) return `${m} min ago`
-  const h = Math.round(m / 60)
-  if (h < 24) return `${h} h ago`
-  return formatDate(iso, 'en', true)
-}
-
 /** Display the verified excerpt in quotation marks, folding line wraps for the preview. */
 export function quoteExcerpt(excerpt: string) {
   return `“${excerpt.replace(/\s+/g, ' ').trim()}”`

@@ -46,7 +46,7 @@ Locally-run web app that helps a consultant prepare a BSFZ application draft
 | `personnel_costs_eur` | float ≥ 0 | entered directly (or LLM-extracted/estimated) |
 | `contractor_costs_eur` | float ≥ 0 | |
 | `depreciation_eur` | float ≥ 0 | assumed: equipment used exclusively for the project |
-| `claim_year` | int year | claimable window: 2020 onwards, up to 4 years back; never estimated |
+| `claim_year` | int year | current year through four years back. Entered or extracted from a source |
 
 Each field is a `FieldValue {value, source, estimate_note, source_excerpt}`. The optional excerpt
 quotes a single readable source. The API checks types and ranges on every endpoint and returns

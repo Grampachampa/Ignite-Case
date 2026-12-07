@@ -1,4 +1,4 @@
-import { Check, FlaskConical, History, List, Loader2, Plus } from 'lucide-react'
+import { FlaskConical, History, List, Loader2, Plus } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { toast, Toaster } from 'sonner'
 import { HistoryDrawer } from './components/HistoryDrawer'
@@ -6,11 +6,10 @@ import { Button } from './components/ui/button'
 import { ConfirmProvider, useConfirm } from './components/ui/confirm'
 import { Tooltip, TooltipProvider } from './components/ui/tooltip'
 import { ErrorList } from './components/ErrorList'
-import { api, MOCK_MODE } from './lib/api'
+import { api } from './lib/api'
 import { hasAnyValue, normalizeProfile, sameProfile } from './lib/fields'
 import type { Enquiry, StoredDraft, View } from './lib/storage'
 import { loadWorkspace, newEnquiry, normalizeDraft, saveWorkspace } from './lib/storage'
-import { cn } from './lib/utils'
 import { DraftScreen } from './screens/DraftScreen'
 import { EnquiriesScreen } from './screens/EnquiriesScreen'
 import { FormScreen } from './screens/FormScreen'
@@ -78,9 +77,7 @@ function Workspace() {
     try {
       const result = await api.extract(input)
       startIntake(normalizeProfile(result.profile))
-      toast.success(`Extracted ${result.filled_fields.length} field${result.filled_fields.length === 1 ? '' : 's'}`, {
-        description: 'Review the sources and fill in any gaps.',
-      })
+      if (!result.filled_fields.length) toast.info('No fields extracted')
     } catch (e) {
       toast.error('Extraction failed', { description: <ErrorList error={e} /> })
     } finally {
@@ -104,11 +101,6 @@ function Workspace() {
       editEnquiry(id, (e) => ({ ...e, drafts: [entry, ...e.drafts.filter((s) => s.draft.id !== draft.id)] }),
         { screen: 'draft', enquiryId: id, draftId: draft.id })
       window.scrollTo({ top: 0 })
-      if (draft.kind === 'assessment') {
-        toast.info('Preliminary assessment generated', {
-          description: 'Review the memo for the reasons and what could change the assessment.',
-        })
-      } else toast.success('Draft generated', { description: 'Review the sections flagged in the margin, then export.' })
     } catch (e) {
       toast.error('Draft generation failed', { description: <ErrorList error={e} /> })
     } finally {
@@ -163,12 +155,21 @@ function Workspace() {
     editEnquiry(id, (e) => ({ ...e, drafts: e.drafts.filter((s) => s.draft.id !== draftId) }), nextView)
   }
 
-  const stepIndex = screen === 'draft' ? 1 : 0
-  const steps = [
-    { id: 'form', label: 'Inputs', enabled: true },
-    { id: 'draft', label: current?.draft.kind === 'assessment' ? 'Assessment' : 'Draft', enabled: !!current },
-  ] as const
-
+  const deleteEnquiry = async ({ id, profile }: Enquiry) => {
+    const company = String(profile.company_name.value ?? '').trim()
+    const ok = await confirm({
+      title: company ? `Delete enquiry for ${company}?` : 'Delete enquiry?',
+      description: 'This permanently removes the saved inputs and all draft versions from this browser.',
+      confirmLabel: 'Delete enquiry',
+      danger: true,
+    })
+    if (!ok) return
+    setWorkspace((w) => ({
+      enquiries: w.enquiries.filter((entry) => entry.id !== id),
+      view: 'enquiryId' in w.view && w.view.enquiryId === id ? { screen: 'queue' } : w.view,
+    }))
+    setHistoryId((openId) => openId === id ? null : openId)
+  }
 
   return (
     <div className="min-h-screen">
@@ -179,43 +180,11 @@ function Workspace() {
             <span className="sr-only text-[15px] font-semibold tracking-tight sm:not-sr-only">FZulG Draft Assistant</span>
           </div>
 
-          {enquiry && <nav className="hidden items-center gap-1 lg:flex" aria-label="Progress">
-            {steps.map((s, i) => (
-              <div key={s.id} className="flex items-center gap-1">
-                {i > 0 && <span className="mx-1 h-px w-5 bg-zinc-200" />}
-                <button
-                  type="button"
-                  disabled={!s.enabled || generating}
-                  onClick={() => {
-                    if (s.id === screen) return
-                    if (s.id === 'form') navigate({ screen: 'form', enquiryId: enquiry.id })
-                    else if (current) openDraft(enquiry.id, current.draft.id)
-                  }}
-                  aria-current={s.id === screen ? 'step' : undefined}
-                  className={cn(
-                    'flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[13px] font-medium transition-colors',
-                    s.id === screen ? 'bg-zinc-900 text-white' : s.enabled ? 'text-zinc-600 hover:bg-zinc-100' : 'text-zinc-300',
-                  )}
-                >
-                  <span
-                    className={cn(
-                      'grid size-4 place-items-center rounded-full text-[10px]',
-                      s.id === screen ? 'bg-white/20' : i < stepIndex ? 'bg-emerald-100 text-emerald-700' : 'bg-zinc-100',
-                    )}
-                  >
-                    {i < stepIndex ? <Check className="size-2.5" /> : i + 1}
-                  </span>
-                  {s.label}
-                </button>
-              </div>
-            ))}
-          </nav>}
-
           <div className="ml-auto flex items-center gap-2">
-            {(health?.llm_mode === 'fake' || MOCK_MODE) && (
-              <Tooltip content={MOCK_MODE ? 'Using the in-browser mock backend (?mock=1).' : 'The backend uses a fake LLM with canned responses.'}>
+            {health?.llm_mode === 'fake' && (
+              <Tooltip content="Demo uses canned responses">
                 <span className="hidden items-center gap-1.5 rounded-full bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800 ring-1 ring-amber-200 ring-inset xl:inline-flex">
-                  <FlaskConical className="size-3.5" /> Demo mode (fake LLM)
+                  <FlaskConical className="size-3.5" /> Demo mode
                 </span>
               </Tooltip>
             )}
@@ -235,8 +204,9 @@ function Workspace() {
                 onClick={() => setHistoryId(enquiry.id)} disabled={generating} icon={<History className="size-4" />} />
             )}
             {screen !== 'start' && (
-              <Button variant="secondary" onClick={() => navigate({ screen: 'start' })} disabled={generating} icon={<Plus className="size-4" />}>
-                New case
+              <Button variant="secondary" className="px-2.5 sm:px-3.5"
+                onClick={() => navigate({ screen: 'start' })} disabled={generating} title="New enquiry" icon={<Plus className="size-4" />}>
+                <span className="max-[359px]:sr-only">New enquiry</span>
               </Button>
             )}
           </div>
@@ -249,7 +219,7 @@ function Workspace() {
         )}
         {screen === 'queue' && (
           <EnquiriesScreen enquiries={enquiries} onOpen={(id) => navigate({ screen: 'form', enquiryId: id })}
-            onDraft={openDraft} onHistory={setHistoryId} />
+            onDraft={openDraft} onHistory={setHistoryId} onDelete={deleteEnquiry} />
         )}
         {screen === 'form' && enquiry && (
           <FormScreen
@@ -284,44 +254,17 @@ function Workspace() {
         onDelete={(id) => history && deleteDraft(history.id, id)}
       />
 
-      {generating && enquiry && <GeneratingOverlay language={enquiry.language} />}
+      {generating && <GeneratingOverlay />}
     </div>
   )
 }
 
-function GeneratingOverlay({ language }: { language: Language }) {
-  const steps = ['Assessing the R&D character', 'Framing the project', 'Stating the technical uncertainty', 'Listing qualifying R&D activities']
-  const [i, setI] = useState(0)
-  useEffect(() => {
-    const t = window.setInterval(() => setI((x) => Math.min(x + 1, steps.length - 1)), 1800)
-    return () => window.clearInterval(t)
-  }, [steps.length])
+function GeneratingOverlay() {
   return (
-    <div className="fixed inset-0 z-50 grid animate-fade-in place-items-center bg-zinc-950/25 p-4 backdrop-blur-[2px]" role="status" aria-live="polite">
-      <div className="w-full max-w-sm rounded-xl bg-white p-6 shadow-2xl ring-1 ring-zinc-900/5">
-        <div className="flex items-center gap-3">
-          <div className="grid size-10 place-items-center rounded-full bg-brand-50">
-            <Loader2 className="size-5 animate-spin text-brand-600" />
-          </div>
-          <div>
-            <div className="text-[15px] font-semibold">Writing your draft…</div>
-            <div className="text-xs text-zinc-500">In {language === 'de' ? 'German' : 'English'} · usually takes a few seconds</div>
-          </div>
-        </div>
-        <ul className="mt-5 space-y-2">
-          {steps.map((s, j) => (
-            <li key={s} className={cn('flex items-center gap-2 text-[13px] transition-colors', j < i ? 'text-zinc-500' : j === i ? 'text-zinc-900' : 'text-zinc-300')}>
-              {j < i ? (
-                <Check className="size-3.5 text-emerald-600" />
-              ) : j === i ? (
-                <Loader2 className="size-3.5 animate-spin text-brand-600" />
-              ) : (
-                <span className="size-3.5 rounded-full border border-zinc-200" />
-              )}
-              {s}
-            </li>
-          ))}
-        </ul>
+    <div className="fixed inset-0 z-50 grid place-items-center bg-zinc-950/25 p-4 backdrop-blur-[2px]" role="status">
+      <div className="flex items-center gap-3 rounded-xl bg-white px-6 py-5 text-sm font-medium shadow-xl">
+        <Loader2 className="size-5 animate-spin text-brand-600" />
+        Generating draft…
       </div>
     </div>
   )

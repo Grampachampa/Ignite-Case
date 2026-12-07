@@ -1,4 +1,4 @@
-import { ArrowRight, FileClock, FileText } from 'lucide-react'
+import { ArrowRight, FileClock, FileText, Trash2 } from 'lucide-react'
 import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
 import { Card } from '../components/ui/card'
@@ -7,22 +7,22 @@ import { formatDate } from '../lib/format'
 import type { Enquiry } from '../lib/storage'
 
 export function EnquiriesScreen({
-  enquiries, onOpen, onDraft, onHistory,
+  enquiries, onOpen, onDraft, onHistory, onDelete,
 }: {
   enquiries: Enquiry[]
   onOpen: (enquiryId: string) => void
   onDraft: (enquiryId: string, draftId: string) => void
   onHistory: (enquiryId: string) => void
+  onDelete: (enquiry: Enquiry) => void
 }) {
   const ordered = [...enquiries].sort((a, b) => b.updated_at.localeCompare(a.updated_at))
+  const firstYear = claimYearWindow().min
   return (
     <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6 sm:py-12">
       <h1 className="text-3xl font-semibold tracking-tight text-zinc-900">Enquiries</h1>
-      <p className="mt-2 text-sm text-zinc-500">Resume an intake or open a draft for review. Saved in this browser.</p>
       {ordered.length === 0 ? (
         <Card className="mt-6 px-6 py-10 text-center">
-          <h2 className="text-sm font-semibold text-zinc-900">No enquiries yet</h2>
-          <p className="mt-1 text-sm text-zinc-500">Start a new case to add your first enquiry.</p>
+          <p className="text-sm text-zinc-500">No saved enquiries</p>
         </Card>
       ) : (
         <Card className="mt-6 divide-y divide-zinc-100">
@@ -32,7 +32,7 @@ export function EnquiriesScreen({
             const current = latest && enquiry.language === latest.language && sameProfile(profile, latest.profile)
             const missing = missingFields(profile).length
             const year = numValue(profile, 'claim_year')
-            const expired = year !== null && year < claimYearWindow().min
+            const expired = year !== null && year < firstYear
             const company = String(profile.company_name.value ?? '').trim() || 'Unnamed company'
             const project = current && latest.project_title ? latest.project_title : profile.project_description.value
 
@@ -64,6 +64,9 @@ export function EnquiriesScreen({
                       Draft history
                     </Button>
                   )}
+                  <Button size="icon" variant="ghost" onClick={() => onDelete(enquiry)}
+                    aria-label="Delete enquiry" title="Delete enquiry"
+                    className="text-zinc-500 hover:bg-red-50 hover:text-red-700" icon={<Trash2 className="size-4" />} />
                 </div>
               </article>
             )

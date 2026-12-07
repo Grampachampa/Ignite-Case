@@ -6,16 +6,15 @@ application draft for the German R&D tax credit (Forschungszulage, FZulG).
 The consultant either fills in the intake form or uploads the enquiry (PDF or TXT, or pasted text).
 Claude Haiku 5.5 extracts the fields and attaches source excerpts where it can verify a quote. The tool computes
 eligible costs and the indicative credit deterministically, first screens whether the project is R&D at
-all, and then writes either a **claim draft** or a short **assessment memo** explaining why the project
-does not qualify. Drafts are editable in the browser and export to PDF or Word, as a *review copy* (with
+all, and then writes either a **claim draft** or a short **assessment memo** explaining why the supplied facts do not support a claim. Drafts are editable in the browser and export to PDF or Word, as a *review copy* (with
 confidence notes, eligibility check and consultant notes) or a *clean copy*.
 
 Open **Enquiries** to resume a saved intake, see which cases have drafts ready for review, or revisit
-earlier versions. Each case saves separately in the browser as you work.
+earlier versions. Each case autosaves in the browser. Deleting a case removes its inputs and draft versions.
 
 ## Setup and run
 
-Requirements: [uv](https://docs.astral.sh/uv/), Node 20+, an Anthropic API key in `.env`
+Requirements: [uv](https://docs.astral.sh/uv/), Node ^20.19.0 or >=22.12.0, an Anthropic API key in `.env`
 (`ANTHROPIC_API_KEY=...`).
 
 ```sh
@@ -79,7 +78,7 @@ into string values. Every property is therefore required-but-nullable, which fix
 checks for it.
 
 **Claim year is explicit and checked.** Enter the year the costs relate to or choose from the displayed
-claim window. The exercise uses a four-year lookback with a 2020 floor. Earlier years block drafting.
+claim window. The exercise uses a four-year lookback from the current year. Earlier years block drafting.
 A missing year is flagged for review, and a future year carries a planning note. Past-year estimates
 use the brief’s simplified 2026 rules and ask the consultant to verify the applicable rates.
 
@@ -143,7 +142,9 @@ enquiry from intake through draft review.
 src/fzulg/
   models.py      Pydantic contracts: profile with provenance, calculation, LLM schemas, draft
   calc.py        eligible costs, cap, SME check, credit, claim-year window, eligibility verdict
-  service.py     merge rules, quote verification, consultant notes, screening → claim draft / memo
+  claim_year.py  rolling claim-year window and status
+  intake.py      extraction, quote verification and estimates
+  service.py     consultant notes, screening → claim draft / memo
   llm/           LLMClient protocol, AnthropicLLM (structured outputs), FakeLLM, prompts
   render/        HTML → PDF (Chromium), DOCX with Word comments; review/clean; en/de labels
   api.py         FastAPI routes; serves the built frontend

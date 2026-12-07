@@ -1,4 +1,4 @@
-import type { CompanyProfile, Confidence, FieldKey, FieldValue } from '../types'
+import type { CompanyProfile, FieldKey, FieldValue } from '../types'
 import { FIELD_KEYS } from '../types'
 
 export type FieldType = 'str' | 'text' | 'bool' | 'int' | 'float' | 'eur' | 'pct' | 'year'
@@ -12,7 +12,7 @@ export interface FieldSpec {
   placeholder?: string
 }
 
-// Mirrors FIELD_SPECS in models.py (same keys, labels and order).
+// UI labels and controls for the profile fields in models.py.
 export const FIELD_SPECS: Record<FieldKey, FieldSpec> = {
   company_name: { key: 'company_name', label: 'Company name', type: 'str', placeholder: 'e.g. Muster Robotics GmbH' },
   registered_in_germany: {
@@ -28,37 +28,34 @@ export const FIELD_SPECS: Record<FieldKey, FieldSpec> = {
     placeholder: 'e.g. Develops vision systems for warehouse robots',
   },
   employees: { key: 'employees', label: 'Number of employees', type: 'int' },
-  annual_revenue_eur: { key: 'annual_revenue_eur', label: 'Annual revenue (EUR)', type: 'eur' },
+  annual_revenue_eur: { key: 'annual_revenue_eur', label: 'Annual revenue', type: 'eur' },
   project_description: {
     key: 'project_description',
-    label: 'R&D project description',
+    label: 'Project description',
     type: 'text',
-    help: 'What problem is being solved, what makes it technically uncertain, what is new.',
-    placeholder:
-      'Describe the project in your own words. The AI will frame it for the application, but it never invents a project description.',
+    help: 'Describe the technical problem, the uncertainty and how you plan to test it.',
   },
   project_headcount: { key: 'project_headcount', label: 'People working on the project', type: 'int' },
   project_time_share_pct: {
     key: 'project_time_share_pct',
-    label: 'Share of work time on project (%)',
+    label: 'Share of work time on project',
     type: 'pct',
-    help: 'Average share of these people’s working time spent on the project.',
   },
   personnel_costs_eur: {
     key: 'personnel_costs_eur',
-    label: 'R&D personnel costs (EUR)',
+    label: 'Personnel costs',
     type: 'eur',
     help: 'Salaries of staff working on the project, for the claim year (pro rata to time on project).',
   },
   contractor_costs_eur: {
     key: 'contractor_costs_eur',
-    label: 'Contractor costs (EUR)',
+    label: 'Contractor costs',
     type: 'eur',
     help: 'Commissioned R&D by third parties. 70% of these costs are eligible.',
   },
   depreciation_eur: {
     key: 'depreciation_eur',
-    label: 'Depreciation of R&D equipment (EUR)',
+    label: 'Equipment depreciation',
     type: 'eur',
     help: 'Depreciation of movable assets used exclusively for the project.',
   },
@@ -73,23 +70,20 @@ export const FIELD_SPECS: Record<FieldKey, FieldSpec> = {
 export const FIELD_LABEL = (key: string): string =>
   (FIELD_SPECS as Record<string, FieldSpec | undefined>)[key]?.label ?? key
 
-export const FORM_SECTIONS: { id: string; title: string; description: string; fields: FieldKey[] }[] = [
+export const FORM_SECTIONS: { id: string; title: string; fields: FieldKey[] }[] = [
   {
     id: 'company',
     title: 'Company',
-    description: 'Who is applying. Used for the eligibility check and SME status.',
     fields: ['company_name', 'registered_in_germany', 'company_activity', 'employees', 'annual_revenue_eur'],
   },
   {
     id: 'project',
     title: 'R&D project',
-    description: 'The basis for every section of the draft.',
     fields: ['project_description', 'project_headcount', 'project_time_share_pct'],
   },
   {
     id: 'costs',
     title: 'R&D costs',
-    description: 'For the claim year. Missing components are counted as 0 in the calculation.',
     fields: ['personnel_costs_eur', 'contractor_costs_eur', 'depreciation_eur'],
   },
 ]
@@ -156,10 +150,8 @@ export function numValue(p: CompanyProfile, k: FieldKey): number | null {
 /** Local preview of the exercise window. The API validates claim years when drafting. */
 export function claimYearWindow() {
   const current = new Date().getFullYear()
-  return { min: Math.max(2020, current - 4), max: current }
+  return { min: current - 4, max: current }
 }
-
-export const confidenceRank: Record<Confidence, number> = { weak: 0, needs_review: 1, strong: 2 }
 
 /** Holds an AI estimate the consultant has not confirmed yet. */
 export const isUnconfirmedEstimate = (f: FieldValue | undefined) => !!f && !isMissing(f) && f.source === 'estimated'

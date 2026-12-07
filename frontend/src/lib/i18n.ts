@@ -10,7 +10,7 @@ const en = {
   // Sections
   summary: 'Project summary',
   uncertainty: 'Statement of technical uncertainty',
-  activities: 'Qualifying R&D activities',
+  activities: 'Proposed R&D activities',
   costs: 'Eligible costs and indicative tax credit',
   assessment: 'Assessment',
   whatWouldChange: 'What could change the assessment',
@@ -51,7 +51,7 @@ const en = {
   seeReview: 'See review notes',
   // Review appendix
   appendixTitle: 'Internal review — not part of the application',
-  eligibility: 'Eligibility assessment',
+  eligibility: 'Preliminary eligibility assessment',
   verdict: { eligible: 'Likely eligible', not_eligible: 'Likely not eligible', unsure: 'Eligibility unclear' },
   registered: 'Registered in Germany',
   genuineRd: 'Genuine R&D',

@@ -1,5 +1,4 @@
 import { AlertTriangle, Check, FileText, Info, Quote, Sparkles, X } from 'lucide-react'
-import type { ReactNode } from 'react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FieldSpec } from '../lib/fields'
 import { isMissing } from '../lib/fields'
@@ -19,13 +18,9 @@ interface Props {
   warning?: string | null
   /** Status line from the backend (e.g. the claim-year check), shown under the field. */
   status?: { tone: 'error' | 'warning' | 'info'; text: string } | null
-  /** Extra controls rendered under the input (e.g. quick-pick chips). */
-  addon?: ReactNode
   className?: string
   /** Accept an AI estimate as is (source becomes "user"). Shown only for unconfirmed estimates. */
   onConfirm?: () => void
-  /** The calculation uses this field, so an unconfirmed estimate is excluded from the headline figures. */
-  calcRelevant?: boolean
 }
 
 const baseInput =
@@ -35,7 +30,7 @@ const baseInput =
 const ringFor = (missing: boolean, error: boolean) =>
   error ? 'ring-red-400 focus:ring-red-500' : missing ? 'ring-amber-300 bg-amber-50/30' : 'ring-zinc-200 hover:ring-zinc-300'
 
-export function FieldInput({ spec, field, onChange, onValidationError, highlight, warning, status, addon, className, onConfirm, calcRelevant }: Props) {
+export function FieldInput({ spec, field, onChange, onValidationError, highlight, warning, status, className, onConfirm }: Props) {
   const missing = isMissing(field)
   const unconfirmed = !missing && field.source === 'estimated'
   const [error, setError] = useState<string | null>(null)
@@ -109,18 +104,7 @@ export function FieldInput({ spec, field, onChange, onValidationError, highlight
           )}
         </div>
       </div>
-      {spec.type === 'year' ? (
-        // Short input with the quick-pick chips beside it.
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
-          <div className="w-24 shrink-0">{control}</div>
-          {addon}
-        </div>
-      ) : (
-        <>
-          {control}
-          {addon}
-        </>
-      )}
+      {spec.type === 'year' ? <div className="w-24">{control}</div> : control}
       <div id={helpId}>
         {error && (
           <p className="mt-1.5 flex items-center gap-1.5 text-xs text-red-600">
@@ -135,7 +119,7 @@ export function FieldInput({ spec, field, onChange, onValidationError, highlight
         {!error && status && <StatusLine {...status} />}
         {!missing && field.source === 'extracted' && (field.source_excerpt || field.estimate_note) && <SourceNote field={field} />}
         {!missing && field.source !== 'extracted' && (field.estimate_note || unconfirmed) && (
-          <EstimateNote field={field} calcRelevant={!!calcRelevant} />
+          <EstimateNote field={field} />
         )}
         {spec.help && spec.type !== 'text' && <p className="mt-1.5 text-xs leading-relaxed text-zinc-500">{spec.help}</p>}
       </div>
@@ -178,7 +162,7 @@ function SourceNote({ field }: { field: FieldValue }) {
   )
 }
 
-function EstimateNote({ field, calcRelevant }: { field: FieldValue; calcRelevant: boolean }) {
+function EstimateNote({ field }: { field: FieldValue }) {
   const estimated = field.source === 'estimated'
   return (
     <div
@@ -189,11 +173,7 @@ function EstimateNote({ field, calcRelevant }: { field: FieldValue; calcRelevant
     >
       {estimated ? <Sparkles className="mt-0.5 size-3.5 shrink-0" /> : <FileText className="mt-0.5 size-3.5 shrink-0" />}
       <span>
-        <span className="font-medium">{estimated ? 'AI estimate: ' : 'Note: '}</span>
         {field.estimate_note ?? 'Estimated from the known facts.'}
-        {estimated && calcRelevant && (
-          <span className="mt-0.5 block text-violet-700/80">Not counted in the tax credit until you confirm it.</span>
-        )}
       </span>
     </div>
   )
@@ -215,7 +195,6 @@ function TextArea({
   describedBy: string
 }) {
   const value = typeof field.value === 'string' ? field.value : ''
-  const words = value.trim() ? value.trim().split(/\s+/).length : 0
   return (
     <div>
       {spec.help && <p className="-mt-0.5 mb-2 text-xs leading-relaxed text-zinc-500">{spec.help}</p>}
@@ -223,12 +202,11 @@ function TextArea({
         id={id}
         aria-describedby={describedBy}
         value={value}
-        rows={7}
+        rows={5}
         placeholder={spec.placeholder}
         onChange={(e) => onChange(e.target.value.trim() === '' ? null : e.target.value)}
-        className={cn(baseInput, 'min-h-40 resize-y px-3 py-2.5 leading-relaxed', ringFor(missing, false))}
+        className={cn(baseInput, 'resize-y px-3 py-2.5 leading-relaxed', ringFor(missing, false))}
       />
-      <div className="mt-1 flex justify-end text-[11px] text-zinc-400 tabular">{words} words</div>
     </div>
   )
 }

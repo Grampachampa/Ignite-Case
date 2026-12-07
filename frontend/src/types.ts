@@ -45,7 +45,6 @@ export const COST_FIELDS: readonly FieldKey[] = [
 ]
 
 /** Fields the calculation uses: unconfirmed AI estimates here are excluded from the headline figures. */
-export const CALC_FIELDS: readonly FieldKey[] = [...COST_FIELDS, 'employees', 'annual_revenue_eur']
 
 export type CompanyProfile = Record<FieldKey, FieldValue>
 

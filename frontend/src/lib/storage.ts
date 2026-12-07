@@ -1,5 +1,5 @@
 import type { CompanyProfile, Draft, ExportMode, Language } from '../types'
-import { emptyProfile, hasAnyValue, normalizeProfile, sameProfile } from './fields'
+import { claimYearWindow, emptyProfile, hasAnyValue, normalizeProfile, sameProfile } from './fields'
 
 export interface StoredDraft {
   draft: Draft
@@ -151,8 +151,8 @@ export function normalizeDraft(d: Draft): Draft {
           // Drafts stored before claim-year checks: no status was computed, so don't flag anything.
           claim_year_status: d.calculation.claim_year_status ?? 'ok',
           claim_year_message: d.calculation.claim_year_message ?? null,
-          claim_year_min: d.calculation.claim_year_min ?? 2020,
-          claim_year_max: d.calculation.claim_year_max ?? new Date().getFullYear(),
+          claim_year_min: d.calculation.claim_year_min ?? claimYearWindow().min,
+          claim_year_max: d.calculation.claim_year_max ?? claimYearWindow().max,
         }
       : null,
     assessment: d.assessment ? { ...d.assessment, what_would_change: d.assessment.what_would_change ?? [] } : null,

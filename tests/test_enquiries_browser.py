@@ -53,13 +53,28 @@ def start_manual(page):
     page.get_by_role("button", name="Fill in manually").click()
 
 
+def test_claim_year_uses_rolling_window(page):
+    page.goto(APP_URL)
+    start_manual(page)
+    page.locator("#field-project_description").fill("Testing whether a learned controller can reduce spindle drift.")
+    first_year = CURRENT_YEAR - 4
+    expect(page.get_by_text(f"Current claim window: {first_year}–{CURRENT_YEAR}", exact=True)).to_be_visible()
+    year = page.get_by_role("textbox", name="Claim year", exact=True)
+    year.fill(str(first_year - 1))
+    expect(page.get_by_text(f"{first_year - 1} is outside the {first_year}–{CURRENT_YEAR} claim window.", exact=True)).to_have_count(1)
+    generate = page.get_by_role("button", name="Generate draft", exact=True)
+    expect(generate).to_be_disabled()
+    year.fill(str(first_year))
+    expect(generate).to_be_enabled()
+
+
 def test_two_enquiries_and_draft_versions_survive_reload(page):
     page.goto(APP_URL)
     start_manual(page)
     company = page.get_by_role("textbox", name="Company name", exact=True)
     company.fill("Kleinwerk Präzision GmbH")
 
-    page.get_by_role("button", name="New case").click()
+    page.get_by_role("button", name="New enquiry").click()
     start_manual(page)
     for key, value in {
         "company_name": "Musterfeld Sensorik GmbH",
@@ -86,7 +101,7 @@ def test_two_enquiries_and_draft_versions_survive_reload(page):
     expect(full.get_by_text("Ready to draft", exact=True)).to_be_visible()
     expect(partial.get_by_text("Intake incomplete", exact=True)).to_be_visible()
     full.get_by_role("button", name="Resume intake").click()
-    page.get_by_role("button", name="Generate draft", exact=True).first.click()
+    page.get_by_role("button", name="Generate draft", exact=True).click()
     expect(page.get_by_role("button", name="Word", exact=True)).to_be_visible()
 
     page.get_by_role("button", name="Regenerate", exact=True).click()
@@ -104,9 +119,11 @@ def test_two_enquiries_and_draft_versions_survive_reload(page):
     partial.get_by_role("button", name="Resume intake").click()
     expect(company).to_have_value("Kleinwerk Präzision GmbH")
     expect(page.locator("#field-personnel_costs_eur")).to_have_value("")
+    page.set_viewport_size({"width": 320, "height": 844})
     open_queue(page)
     full.get_by_role("button", name="Open draft", exact=True).click()
     expect(page.get_by_role("button", name="Word", exact=True)).to_be_visible()
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
 
     page.get_by_role("button", name="Back to inputs").click()
     cost = page.locator("#field-personnel_costs_eur")
@@ -116,6 +133,17 @@ def test_two_enquiries_and_draft_versions_survive_reload(page):
     full.get_by_role("button", name="Previous draft", exact=True).click()
     page.get_by_role("button", name="Back to inputs").click()
     expect(cost).to_have_value("285,000")
+
+    open_queue(page)
+    full.get_by_role("button", name="Delete enquiry", exact=True).click()
+    dialog = page.get_by_role("dialog", name="Delete enquiry for Musterfeld Sensorik GmbH?")
+    dialog.get_by_role("button", name="Cancel", exact=True).click()
+    expect(full).to_be_visible()
+    full.get_by_role("button", name="Delete enquiry", exact=True).click()
+    dialog.get_by_role("button", name="Delete enquiry", exact=True).click()
+    page.reload()
+    expect(full).to_have_count(0)
+    expect(partial).to_be_visible()
 
 
 def test_migration_keeps_unrelated_intake_and_saved_draft_separate(page):
