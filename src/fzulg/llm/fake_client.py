@@ -12,11 +12,13 @@ from ..models import (
     ExtractedStr,
     Language,
     LLMActivities,
+    LLMAssessmentMemo,
     LLMDraftOutput,
     LLMExtraction,
     LLMRDAssessment,
     LLMSection,
     RDActivity,
+    TriState,
 )
 from .base import SourceDocument
 
@@ -27,6 +29,8 @@ SAMPLE_PROJECT = (
     "reach the sub-millimetre accuracy needed for grasping within a 300 ms cycle time. New is the online "
     "self-calibration that adapts to changing lighting without a calibration target."
 )
+
+ROUTINE_KEYWORDS = ("website", "redesign", "webseite", "relaunch")
 
 SAMPLE_EXTRACTION = LLMExtraction(
     company_name=ExtractedStr(value="Beispiel Robotik GmbH", estimate_note=None),
@@ -62,8 +66,10 @@ _ESTIMATES: dict[str, object] = {
 class FakeLLM:
     """Returns canned data. Records calls so tests can assert on them."""
 
-    def __init__(self) -> None:
+    def __init__(self, genuine_rd: TriState | None = None) -> None:
+        """``genuine_rd`` forces the screening verdict; by default it is derived from keywords."""
         self.calls: list[tuple[str, dict]] = []
+        self.genuine_rd = genuine_rd
 
     def extract(
         self, documents: list[SourceDocument], text: str | None, known: CompanyProfile | None
@@ -75,10 +81,41 @@ class FakeLLM:
         self.calls.append(("estimate", {"profile": profile}))
         return LLMExtraction(**{k: _ESTIMATES[k] for k in FIELD_KEYS})
 
+    def assess(self, profile: CompanyProfile, language: Language) -> LLMRDAssessment:
+        self.calls.append(("assess", {"profile": profile, "language": language}))
+        verdict = self.genuine_rd
+        if verdict is None:
+            text = str(profile.value("project_description") or "").lower()
+            if any(w in text for w in ROUTINE_KEYWORDS):
+                verdict = "no"
+            elif len(text.split()) < 15:
+                verdict = "unsure"
+            else:
+                verdict = "yes"
+        reasoning = {
+            "yes": "[Demo] The project addresses an open technical problem with uncertain outcome.",
+            "no": "[Demo] The described work applies established web technologies; no technical uncertainty is described.",
+            "unsure": "[Demo] The description is too brief to judge whether there is technical uncertainty.",
+        }[verdict]
+        return LLMRDAssessment(genuine_rd=verdict, reasoning=reasoning)
+
+    def generate_memo(self, profile: CompanyProfile, language: Language, reasons: list[str]) -> LLMAssessmentMemo:
+        self.calls.append(("generate_memo", {"profile": profile, "language": language, "reasons": reasons}))
+        return LLMAssessmentMemo(
+            project_title="[Demo] Website redesign",
+            project_summary="[Demo] The company is redesigning its customer-facing website.",
+            why_not_rd="[Demo] The work uses established frameworks and design practice. No technical problem "
+            "with an unknown solution is described, so the BSFZ criteria of novelty and uncertainty are not met.",
+            what_would_change=["[Demo] A specific technical problem the team could not solve with existing tools."],
+            notes=["[Demo] Check whether the company runs other projects that may qualify."],
+        )
+
     def generate_draft(
-        self, profile: CompanyProfile, calculation: CostCalculation, language: Language
+        self, profile: CompanyProfile, calculation: CostCalculation, language: Language, assessment: LLMRDAssessment
     ) -> LLMDraftOutput:
-        self.calls.append(("generate_draft", {"profile": profile, "calculation": calculation, "language": language}))
+        self.calls.append(
+            ("generate_draft", {"profile": profile, "calculation": calculation, "language": language, "assessment": assessment})
+        )
         de = language == "de"
         return LLMDraftOutput(
             project_title=(
@@ -127,10 +164,6 @@ class FakeLLM:
                 ],
                 confidence="needs_review",
                 confidence_reason="Activities are plausible but test plans are not yet described.",
-            ),
-            rd_assessment=LLMRDAssessment(
-                genuine_rd="yes",
-                reasoning="The project addresses an open technical problem with uncertain outcome.",
             ),
             notes=["[Demo] Confirm the cycle-time and accuracy targets with the client's technical lead."],
         )

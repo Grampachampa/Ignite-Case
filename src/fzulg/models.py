@@ -244,23 +244,43 @@ class RDActivity(BaseModel):
 
 
 class LLMActivities(BaseModel):
-    items: list[RDActivity]
+    items: list[RDActivity] = Field(
+        description="Only activities that genuinely qualify as R&D. May be empty if none qualify."
+    )
     confidence: Confidence
     confidence_reason: str
 
 
 class LLMRDAssessment(BaseModel):
-    genuine_rd: TriState = Field(description="Does this look like genuine R&D rather than routine engineering?")
-    reasoning: str
+    """First LLM step: is this R&D at all? Decides between a claim draft and an assessment memo."""
+
+    genuine_rd: TriState = Field(
+        description="yes: genuine R&D; no: routine engineering / customisation / known solutions; "
+        "unsure: the facts are too thin to tell"
+    )
+    reasoning: str = Field(description="2-4 sentences, specific to this project")
 
 
 class LLMDraftOutput(BaseModel):
+    """Claim draft (assessment was yes / unsure)."""
+
     project_title: str
     project_summary: LLMSection
     technical_uncertainty: LLMSection
     rd_activities: LLMActivities
-    rd_assessment: LLMRDAssessment
     notes: list[str] = Field(description="Things the consultant should verify: vague or unclear descriptions, gaps, risks")
+
+
+class LLMAssessmentMemo(BaseModel):
+    """Assessment memo (the project does not support a claim)."""
+
+    project_title: str
+    project_summary: str = Field(description="Neutral 1-paragraph summary of the described project")
+    why_not_rd: str = Field(description="Short explanation why the facts do not support an R&D claim")
+    what_would_change: list[str] = Field(
+        description="Concrete facts or project aspects that, if present, could change the assessment. May be empty."
+    )
+    notes: list[str] = Field(description="Other points the consultant should check")
 
 
 # ---------------------------------------------------------------------------
@@ -285,16 +305,34 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+class AssessmentMemo(BaseModel):
+    why_not_rd: str
+    what_would_change: list[str]
+
+
+DraftKind = Literal["claim", "assessment"]
+ExportMode = Literal["review", "clean"]
+
+
 class Draft(BaseModel):
+    """A generated document.
+
+    ``kind == "claim"``: technical_uncertainty, rd_activities and calculation are set, assessment is None.
+    ``kind == "assessment"`` (not eligible): assessment is set; technical_uncertainty, rd_activities and
+    calculation are None — no claim content and no cost figures.
+    """
+
     id: str = Field(default_factory=lambda: uuid4().hex)
     created_at: str = Field(default_factory=_now)
+    kind: DraftKind = "claim"
     language: Language = "en"
     profile: CompanyProfile
     project_title: str
     project_summary: LLMSection
-    technical_uncertainty: LLMSection
-    rd_activities: LLMActivities
-    calculation: CostCalculation
+    technical_uncertainty: LLMSection | None = None
+    rd_activities: LLMActivities | None = None
+    calculation: CostCalculation | None = None
+    assessment: AssessmentMemo | None = None
     eligibility: Eligibility
     notes: list[Note]
 

@@ -57,3 +57,40 @@ def test_live_no_invented_description(llm):
     est = service.estimate(llm, make_profile(company_name="ACME Ltd")).profile
     assert est.project_description.missing
     assert est.company_name.source == Source.user
+
+
+WEBSITE_TEXT = """
+Muster Handel GmbH (Hamburg) sells garden furniture online, 35 employees, €9M revenue.
+This year we are redesigning our website: a new responsive layout in React with a headless CMS,
+updated branding, faster page loads and a simplified checkout based on customer interviews.
+Four people (two developers, a designer, a product owner) work on it about half of their time;
+personnel costs are about €160k and we pay an agency €40k for UX research.
+"""
+
+
+def test_live_routine_project_is_kept_and_assessed(llm):
+    profile = service.extract(llm, [], WEBSITE_TEXT, None).profile
+    # extraction must not discard a routine project description
+    assert profile.project_description.value
+    assert "checkout" in profile.project_description.value.lower()
+    draft = service.generate_draft(llm, profile, "en")
+    assert draft.kind == "assessment"
+    assert draft.calculation is None and draft.rd_activities is None
+    assert draft.assessment.why_not_rd
+
+
+def test_live_estimate_notes_are_english(llm):
+    from fzulg.llm.fake_client import SAMPLE_PROJECT
+
+    profile = make_profile(
+        company_name="Beispiel Robotik GmbH",
+        company_activity="Entwickelt Bildverarbeitungssysteme für Industrieroboter.",  # German value on purpose
+        employees=48,
+        project_description=SAMPLE_PROJECT,
+        project_headcount=6,
+    )
+    est = service.estimate(llm, profile).profile
+    notes = " ".join(est.field(k).estimate_note or "" for k in est.estimated_fields())
+    assert notes, "expected at least one estimate"
+    for german in (" die ", " und ", " der ", "Schätzung"):
+        assert german not in notes, notes

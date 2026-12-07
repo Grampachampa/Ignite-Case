@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from ..models import FIELD_KEYS, FIELD_SPECS, CompanyProfile, CostCalculation, Language
+from ..models import FIELD_KEYS, FIELD_SPECS, CompanyProfile, CostCalculation, Language, LLMRDAssessment
 
 LANGUAGE_NAMES: dict[str, str] = {"en": "English", "de": "German"}
 
@@ -38,8 +38,11 @@ Rules:
 arithmetic from stated facts, return the value and explain the conversion in estimate_note.
 - If a value is not in the source, return value = null. Do not guess in this task.
 - Monetary values are plain numbers in EUR (no thousands separators).
-- project_description: you may restructure and phrase the facts clearly, but never add technical claims, \
-goals or results that are not in the source. If the source describes no R&D project, return null.
+- project_description: describe the project the source talks about (what is being built or changed, the \
+problem, the approach, anything presented as new or uncertain), whether or not it looks like R&D. Do NOT \
+judge whether it qualifies — a later step does that, and a routine project must still be captured. You may \
+restructure and phrase the facts clearly, but never add technical claims, goals or results that are not in \
+the source. Return null only if the source describes no project at all.
 - Write text values (including estimate_note) in the same language as the source material: an English \
 source gives English values, a German source gives German values. Do not translate.
 """
@@ -77,13 +80,46 @@ notes and through a lower confidence score.
 - Never compute or restate tax credit amounts; the cost calculation is done separately.
 - project_summary: 1-2 short paragraphs.
 - technical_uncertainty: 2-4 paragraphs, concrete and technical.
-- rd_activities: 3-6 qualifying activities, each mapped to a part of the project description.
+- rd_activities: list only activities that genuinely qualify as R&D (typically 2-6), each mapped to a part of the project description. Do not pad the list: if parts of the project are routine (e.g. integration, UI work, deployment), leave them out. An empty list is acceptable — then explain why in notes.
 - confidence per section: "strong" if well supported by specific facts, "needs_review" if plausible but \
 partly generic or based on estimated inputs, "weak" if the facts are too thin or vague. Give a one-sentence reason.
-- rd_assessment.genuine_rd: "yes" if this looks like genuine R&D, "no" if it looks like routine engineering, \
-customisation, or application of known solutions, "unsure" otherwise. Give brief reasoning.
 - notes: concrete points the consultant should verify before submitting (vague descriptions, missing \
 information, estimated inputs, risks for the BSFZ assessment). Do not repeat the general disclaimer.
+- A preliminary assessment of the R&D character is given in the input. If it is "unsure", write the draft \
+cautiously and say in notes which facts are needed to settle it.
+"""
+
+ASSESS_SYSTEM = """\
+You are an experienced German R&D tax credit consultant doing a first screening for the Forschungszulage \
+(FZulG). The BSFZ only certifies research and development in the sense of the Frascati manual: novel, \
+creative, uncertain in outcome, systematic, and transferable/reproducible. Typical non-qualifying work: \
+routine software or web development, redesigns, applying known technologies or standard methods, \
+configuration, customisation for a client, market research, design work without technical uncertainty.
+
+Judge the described project honestly. Do not try to make it qualify.
+- genuine_rd = "yes": there is a concrete technical problem whose solution is not known in advance and the \
+work is a systematic attempt to resolve it.
+- genuine_rd = "no": the work applies known solutions or is routine development, even if it is demanding, \
+valuable or new to the company.
+- genuine_rd = "unsure": the description is too thin or vague to tell.
+- reasoning: 2-4 sentences specific to this project; name the decisive facts.
+"""
+
+MEMO_SYSTEM = """\
+You are an experienced German R&D tax credit consultant. A screening concluded that the described project \
+does not support a Forschungszulage (FZulG) claim. Write a short internal assessment memo for the consultant \
+instead of a claim draft.
+
+Rules:
+- Base everything strictly on the provided facts; do not invent details.
+- project_title: a neutral descriptive title of the project.
+- project_summary: one neutral paragraph describing the project.
+- why_not_rd: 1-2 short paragraphs explaining why the facts do not support an R&D claim, with reference to \
+the BSFZ criteria (novelty, technical uncertainty, systematic approach). Be clear and specific, not preachy.
+- what_would_change: concrete facts that, if the client can show them, could change the assessment (e.g. a \
+specific unsolved technical problem within the project). Only realistic points; may be empty.
+- notes: other points the consultant should check (e.g. whether other projects of the company may qualify).
+- Do not mention tax credit amounts.
 """
 
 
@@ -127,7 +163,9 @@ def estimate_user_text(profile: CompanyProfile) -> str:
     )
 
 
-def draft_user_text(profile: CompanyProfile, calculation: CostCalculation, language: Language) -> str:
+def draft_user_text(
+    profile: CompanyProfile, calculation: CostCalculation, language: Language, assessment: LLMRDAssessment
+) -> str:
     labels = {k: FIELD_SPECS[k][1] for k in FIELD_KEYS}
     missing = [labels[k] for k in profile.missing_fields()]
     estimated = [labels[k] for k in profile.estimated_fields()]
@@ -142,6 +180,24 @@ def draft_user_text(profile: CompanyProfile, calculation: CostCalculation, langu
         f"Missing fields: {', '.join(missing) or 'none'}\n"
         f"Estimated (not confirmed) fields: {', '.join(estimated) or 'none'}\n"
         f"The claim is for {claim}.\n"
-        f"Cost calculation context (read-only, do not restate amounts): {json.dumps(calc_summary)}\n\n"
+        f"Cost calculation context (read-only, do not restate amounts): {json.dumps(calc_summary)}\n"
+        f"Preliminary assessment of the R&D character: {assessment.genuine_rd}. "
+        f"Reasoning: {assessment.reasoning}\n\n"
+        f"Write all outputs in {LANGUAGE_NAMES[language]}."
+    )
+
+
+def assess_user_text(profile: CompanyProfile, language: Language) -> str:
+    return (
+        f"Company and project facts:\n{profile_facts(profile)}\n\n"
+        f"Write the reasoning in {LANGUAGE_NAMES[language]}."
+    )
+
+
+def memo_user_text(profile: CompanyProfile, language: Language, reasons: list[str]) -> str:
+    reason_text = "\n".join(f"- {r}" for r in reasons)
+    return (
+        f"Company and project facts:\n{profile_facts(profile)}\n\n"
+        f"Why the screening concluded that no claim is supported:\n{reason_text}\n\n"
         f"Write all outputs in {LANGUAGE_NAMES[language]}."
     )

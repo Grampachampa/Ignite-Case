@@ -3,7 +3,15 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Protocol
 
-from ..models import CompanyProfile, CostCalculation, Language, LLMDraftOutput, LLMExtraction
+from ..models import (
+    CompanyProfile,
+    CostCalculation,
+    Language,
+    LLMAssessmentMemo,
+    LLMDraftOutput,
+    LLMExtraction,
+    LLMRDAssessment,
+)
 
 
 @dataclass(frozen=True)
@@ -33,11 +41,20 @@ class LLMClient(Protocol):
         """Estimate still-missing fields from what is already known."""
         ...
 
+    def assess(self, profile: CompanyProfile, language: Language) -> LLMRDAssessment:
+        """Screen whether the project looks like genuine R&D (decides claim draft vs. assessment memo)."""
+        ...
+
     def generate_draft(
         self,
         profile: CompanyProfile,
         calculation: CostCalculation,
         language: Language,
+        assessment: LLMRDAssessment,
     ) -> LLMDraftOutput:
-        """Write the BSFZ draft sections."""
+        """Write the BSFZ claim draft sections."""
+        ...
+
+    def generate_memo(self, profile: CompanyProfile, language: Language, reasons: list[str]) -> LLMAssessmentMemo:
+        """Write the assessment memo for a project that does not support a claim."""
         ...
