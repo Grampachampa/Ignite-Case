@@ -1,71 +1,78 @@
 # FZulG Draft Assistant
 
-Track B of the Ignite FDE challenge: turns a client enquiry into a first BSFZ application draft for the
-German R&D tax credit. A consultant uploads the enquiry or fills in the form. Claude Haiku 5.5 fills the
-fields and quotes where each value came from. The credit is computed in Python. The tool screens whether
-the project is R&D at all and then writes a **claim draft** or a short **assessment memo**. Drafts are
-edited in the browser and exported to PDF or Word, as a review copy or a clean copy.
+Track B of the Ignite FDE challenge. A consultant uploads a client's enquiry (or types it into the
+form), and the app drafts a first BSFZ application for the German R&D tax credit.
 
-## Run
+Claude Haiku 5.5 fills in the form and quotes where each value came from, and Python calculates the
+credit. The app checks whether the project is R&D at all, then writes either a claim draft or a short
+assessment memo. Drafts can be edited in the browser and exported to PDF or Word.
+
+**Live demo:** https://fzulg-demo-vyfhisbcma-ew.a.run.app (sign in with the email address you were
+invited with).
+
+## Run locally
 
 Needs [uv](https://docs.astral.sh/uv/), Node 20.19+ and `ANTHROPIC_API_KEY` in `.env`.
 
 ```sh
 uv sync
-uv run playwright install chromium            # PDF export
+uv run playwright install chromium            # for PDF export
 cd frontend && npm install && npm run build && cd ..
 uv run fzulg                                  # http://127.0.0.1:8000
 ```
 
-`LLM_MODE=fake uv run fzulg` runs without API calls.
+`LLM_MODE=fake uv run fzulg` runs without API calls, using canned responses.
 
 For development, run `LLM_MODE=fake uv run uvicorn fzulg.api:app --reload --port 8000` and
 `cd frontend && npm run dev` side by side.
 
-**Hosted demo:** pushes to `main` are tested and deployed to Cloud Run (Dockerfile;
-`.github/workflows/deploy.yml`), behind Firebase sign-in with an email allowlist (see [docs/HOSTING.md](docs/HOSTING.md)).
-
 ## Tests
 
 ```sh
-uv run pytest            # unit, API, render and browser tests; model replaced by a fake, no key needed
-uv run pytest -m live    # real model calls (a few cents), incl. the example enquiries end to end
+uv run pytest            # everything except live calls; the model is replaced by a fake, no key needed
+uv run pytest -m live    # real model calls (a few cents), including the example enquiries end to end
 ```
 
-| Case | Shows |
+| Example | What it shows |
 |---|---|
-| Sample enquiry (`tests/example_inputs/vibration_sensors.txt`) | Every field extracted with a verbatim quote. EUR 335,000 eligible, SME 35% → **EUR 117,250**. Eligible claim draft; all four exports work. |
-| Website redesign (`website_redesign.txt`) | Routine work: the description is kept, screening says "not R&D", and the result is a memo with no activities or costs. |
-| Incomplete enquiry (`test_e2e_examples.py`) | Gaps are flagged, never guessed. Estimates are marked and stay out of the headline credit. The claim year is never invented. |
+| Sample enquiry (`tests/example_inputs/vibration_sensors.txt`) | Every field extracted with a verbatim quote. EUR 335,000 eligible, SME rate 35%, **EUR 117,250** credit. Screened as R&D, so it gets a claim draft. |
+| Website redesign (`website_redesign.txt`) | Routine work: screening says "not R&D" and the result is a memo with no activities or costs. |
+| Incomplete enquiry (`test_e2e_examples.py`) | Gaps are flagged, not guessed. Estimates are marked and kept out of the headline credit. |
 
 ## Main decisions
 
-- **Money is computed, never generated.** `calc.py` applies the brief's rules. The model only sees the
-  result. Inputs are validated on every endpoint, and exports recompute the figures.
-- **Screen first, then draft.** Asking for a draft and a verdict in one call found R&D in a website
-  redesign. A separate screening call now decides between a claim draft and an assessment memo.
-- **Facts vs. drafting.** Figures, dates, partners and results must come from the enquiry. Structure,
-  sub-questions and work packages may be developed from it. Anything beyond what the client said is
-  marked "needs review" and raised as a question for the client.
-- **Every value has a provenance.** Each field is consultant-entered, extracted (with a quote that is
-  checked against the source), estimated (with a reason) or missing. Unconfirmed estimates stay out of the
-  headline credit and only feed a separate scenario. The project description and claim year are never
-  estimated.
-- **Structured outputs.** Every model call returns a Pydantic schema (`messages.parse`). Fields are
-  required-but-nullable, because optional fields made Haiku leak JSON into values.
-- **Haiku 5.5** handles these scoped tasks at low/medium effort, cheaply. It sits behind an interface
-  with a fake for tests.
-- **FastAPI + React** over Streamlit: the editable document, provenance badges and live calculation need
-  fine UI control. The server is stateless; cases live in the browser.
-- **Review vs. clean copy.** Margin notes (Word comments in `.docx`), eligibility and consultant notes
-  appear in review copies only. PDFs are printed from HTML by Chromium.
+- **Money is computed deterministically.** The credit comes from `calc.py`, never from the model, and
+  is recalculated on every export.
+- **Screening is a separate step.** When one call wrote the draft and judged it, it found R&D in a
+  website redesign.
+- **The model drafts, the client supplies facts.** Structure and work packages can be proposed; figures,
+  dates and results can't. Proposals are marked for review.
+- **Every value has a source:** entered, extracted (with a checked quote), estimated or missing.
+- **Estimates don't count until confirmed.** They only feed a separate "if the estimates hold"
+  scenario.
+- **Structured outputs everywhere.** Each model call returns a Pydantic schema.
+- **Haiku 5.5** is enough for these narrow tasks and keeps each draft cheap.
+- **FastAPI + React** instead of Streamlit, because the editable document needs fine UI control.
+  The server keeps no state; cases live in the browser.
 
-The full design is in [docs/PLAN.md](docs/PLAN.md); the document layout rules are in
-[docs/DOCUMENT_DESIGN.md](docs/DOCUMENT_DESIGN.md).
+## Docs
+
+- [ARCHITECTURE.md](docs/ARCHITECTURE.md): the pipeline step by step, data model, rules and API.
+- [DOCUMENT_DESIGN.md](docs/DOCUMENT_DESIGN.md): layout of the exported documents.
+- [HOSTING.md](docs/HOSTING.md): Docker, Cloud Run, sign-in and the deploy pipeline.
 
 ## What I'd do next
 
-1. **A shared database** so consultants can hand over cases, record approvals and track submissions.
-2. **Evaluation on real outcomes:** past enquiries with BSFZ decisions, to measure and tune the screening.
-3. **Inputs the full rules need:** project start date (overhead allowance), the full SME test, per-year rates.
-4. **Smaller gaps:** German system notes, OCR for scanned PDFs, and the optional WBSO comparison.
+1. **Shared storage and handover.** Cases live in one browser, so a colleague can't pick them up. A
+   small database would allow handover, an approval step before export, and tracking an
+   application through to the BSFZ decision.
+2. **Measure against real outcomes.** Run past enquiries with known BSFZ decisions through the
+   screening and the drafts. This shows where "unsure" should become "yes" or "no", and gives a
+   baseline before any prompt or model changes.
+3. **Cover more of the actual rules.** Add a project start date (for the 20% overhead allowance),
+   the full EU SME test (balance sheet, linked companies) and the limits that differ by year, so
+   fewer checks are left to the consultant.
+4. **Better input handling.** OCR for scanned PDFs, Word uploads, and a German version of the app's
+   own notes.
+5. **The WBSO comparison** from the optional brief: reuse the extracted profile to estimate the
+   Dutch credit next to the German one.
