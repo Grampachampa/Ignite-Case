@@ -1,4 +1,4 @@
-import { AlertTriangle, Calculator, Info, Loader2, Sparkles } from 'lucide-react'
+import { AlertTriangle, Calculator, CalendarClock, CalendarX2, Info, Loader2, Sparkles } from 'lucide-react'
 import { FIELD_LABEL, shortLabel } from '../lib/fields'
 import { formatEur, formatRate } from '../lib/format'
 import { cn } from '../lib/utils'
@@ -59,7 +59,12 @@ export function CalcPanel({
   const missingCost = calc?.missing_inputs.filter(isCost) ?? []
   const missingOther = calc?.missing_inputs.filter((k) => !isCost(k)) ?? []
   const estimated = calc?.estimated_inputs ?? []
-  const warnings = calc?.warnings.filter((w) => !REDUNDANT_WARNING.test(w)) ?? []
+  // The claim-year message gets its own line below, so drop the backend's copy among the warnings.
+  const warnings = calc?.warnings.filter((w) => !REDUNDANT_WARNING.test(w) && w !== calc.claim_year_message) ?? []
+  const yearStatus = calc?.claim_year_status ?? 'ok'
+  const yearMessage = calc?.claim_year_message ?? null
+  const yearBlocked = yearStatus === 'out_of_window'
+  const yearNote = yearStatus !== 'ok' && !yearBlocked && yearMessage
 
   const costTag = (k: FieldKey) =>
     estimated.includes(k) ? (
@@ -100,6 +105,26 @@ export function CalcPanel({
 
       {calc && (
         <div className={cn('transition-opacity', loading && 'opacity-70')}>
+          {yearBlocked && (
+            <div className="px-4 pt-3">
+              <Alert tone="red" className="flex gap-2">
+                <CalendarX2 className="mt-0.5 size-4 shrink-0" />
+                <div>
+                  <div className="font-medium">Claim year not claimable</div>
+                  <div>{yearMessage}</div>
+                  {onJumpToField && (
+                    <button
+                      type="button"
+                      onClick={() => onJumpToField('claim_year')}
+                      className="mt-1 font-medium underline decoration-red-300 underline-offset-2 hover:decoration-red-700"
+                    >
+                      Change claim year
+                    </button>
+                  )}
+                </div>
+              </Alert>
+            </div>
+          )}
           <div className="px-4 pt-2 pb-1">
             <Row label="Personnel costs" value={formatEur(calc.personnel_costs)} tag={costTag('personnel_costs_eur')} />
             <Row
@@ -145,8 +170,17 @@ export function CalcPanel({
 
           {calc.scenario && <Scenario scenario={calc.scenario} estimated={estimated} onJumpToField={onJumpToField} />}
 
-          {(missingCost.length > 0 || missingOther.length > 0 || warnings.length > 0) && (
+          {(missingCost.length > 0 || missingOther.length > 0 || warnings.length > 0 || yearNote) && (
             <div className="space-y-2 border-t border-zinc-100 bg-zinc-50/50 p-3">
+              {yearNote && (
+                <Alert tone={yearStatus === 'missing' ? 'amber' : 'neutral'} className="flex gap-2">
+                  <CalendarClock className={cn('mt-0.5 size-3.5 shrink-0', yearStatus !== 'missing' && 'text-zinc-400')} />
+                  <div>
+                    {yearStatus === 'missing' && <span className="font-medium">Claim year: </span>}
+                    {yearMessage}
+                  </div>
+                </Alert>
+              )}
               {missingCost.length > 0 && (
                 <Alert tone="amber" className="flex gap-2">
                   <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />

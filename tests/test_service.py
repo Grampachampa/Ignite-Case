@@ -1,10 +1,14 @@
+import io
+
 import pytest
+from pypdf import PdfWriter
 
 from fzulg import service
+from fzulg.llm import SourceDocument
 from fzulg.llm.fake_client import SAMPLE_EXTRACTION
 from fzulg.models import ExtractedFloat, ExtractedInt, ExtractedStr, LLMExtraction, Source
 
-from .conftest import make_profile
+from .conftest import CURRENT_YEAR, make_profile
 
 
 def _extraction(**overrides) -> LLMExtraction:
@@ -40,9 +44,9 @@ def test_merge_never_overwrites_existing_values():
 
 def test_merge_drops_invalid_values():
     bad = _extraction(
-        employees=ExtractedInt(value=-5, estimate_note=None),
-        project_time_share_pct=ExtractedFloat(value=150, estimate_note=None),
-        company_activity=ExtractedStr(value="   ", estimate_note=None),
+        employees=ExtractedInt(source_excerpt=None, value=-5, estimate_note=None),
+        project_time_share_pct=ExtractedFloat(source_excerpt=None, value=150, estimate_note=None),
+        company_activity=ExtractedStr(source_excerpt=None, value="   ", estimate_note=None),
     )
     res = service.merge_extraction(None, bad, estimating=False)
     assert res.profile.employees.missing
@@ -62,13 +66,13 @@ def test_estimate_never_invents_description_or_name(fake_llm):
 
 
 def test_estimate_guard_applies_even_if_model_returns_description():
-    sneaky = _extraction(project_description=ExtractedStr(value="Invented", estimate_note="made up"))
+    sneaky = _extraction(project_description=ExtractedStr(source_excerpt=None, value="Invented", estimate_note="made up"))
     res = service.merge_extraction(make_profile(), sneaky, estimating=True)
     assert res.profile.project_description.missing
 
 
 def test_estimate_without_note_gets_default_note():
-    res = service.merge_extraction(make_profile(), _extraction(employees=ExtractedInt(value=5, estimate_note=None)), estimating=True)
+    res = service.merge_extraction(make_profile(), _extraction(employees=ExtractedInt(source_excerpt=None, value=5, estimate_note=None)), estimating=True)
     assert res.profile.employees.source == Source.estimated
     assert res.profile.employees.estimate_note
 
@@ -80,7 +84,7 @@ def test_draft_blocked_without_description(fake_llm):
 
 
 def test_draft_assembly(fake_llm, full_profile):
-    full_profile.claim_year = "past"
+    full_profile.claim_year.value = CURRENT_YEAR - 2
     full_profile.project_headcount.value = 100
     draft = service.generate_draft(fake_llm, full_profile, "de")
     assert draft.language == "de"
@@ -88,7 +92,7 @@ def test_draft_assembly(fake_llm, full_profile):
     assert draft.eligibility.verdict == "eligible"
     assert draft.calculation.sme_status == "sme"
     texts = [n.text for n in draft.notes]
-    assert any("previous four years" in t for t in texts)
+    assert any("Retroactive claim" in t for t in texts)
     assert any("exceeds" in t for t in texts)
     assert any(n.origin == "llm" for n in draft.notes)
 
@@ -165,3 +169,61 @@ def test_refresh_calculation_ignores_client_figures(fake_llm, full_profile):
     tampered = draft.model_copy(deep=True)
     tampered.calculation.tax_credit = 99_999_999
     assert service.refresh_calculation(tampered).calculation.tax_credit == draft.calculation.tax_credit
+
+
+def test_out_of_window_claim_year_blocks_draft(fake_llm, full_profile):
+    full_profile.claim_year.value = CURRENT_YEAR - 6
+    with pytest.raises(service.DraftBlockedError, match="can no longer be claimed"):
+        service.generate_draft(fake_llm, full_profile, "en")
+    assert fake_llm.calls == []
+
+
+def test_future_claim_year_allowed_with_note(fake_llm, full_profile):
+    full_profile.claim_year.value = CURRENT_YEAR + 1
+    draft = service.generate_draft(fake_llm, full_profile, "en")
+    assert any("future year" in n.text for n in draft.notes)
+
+
+def test_claim_year_is_never_estimated(fake_llm):
+    from fzulg.models import ExtractedInt
+
+    sneaky = _extraction(claim_year=ExtractedInt(source_excerpt=None, value=2025, estimate_note="guess"))
+    res = service.merge_extraction(make_profile(), sneaky, estimating=True)
+    assert res.profile.claim_year.missing
+
+
+def test_source_excerpt_kept_only_if_it_occurs_in_the_source(fake_llm):
+    # FakeLLM quotes "claiming for 2026" for the claim year
+    kept = service.extract(fake_llm, [], "Acme GmbH. We are claiming  for 2026 with this project.", None)
+    assert kept.profile.claim_year.source_excerpt == "claiming for 2026"
+    changed_case = service.extract(fake_llm, [], "Acme GmbH. We are Claiming for 2026.", None)
+    assert changed_case.profile.claim_year.source_excerpt is None
+    dropped = service.extract(fake_llm, [], "Acme GmbH, claim year twenty-six.", None)
+    assert dropped.profile.claim_year.value == 2026
+    assert dropped.profile.claim_year.source_excerpt is None
+
+
+def test_unreadable_pdf_does_not_bypass_excerpt_verification(fake_llm):
+    writer = PdfWriter()
+    writer.add_blank_page(width=200, height=200)
+    stream = io.BytesIO()
+    writer.write(stream)
+    pdf = SourceDocument("scan.pdf", "application/pdf", stream.getvalue())
+    txt = SourceDocument("enquiry.txt", "text/plain", b"We are claiming for\n2026.")
+
+    kept = service.extract(fake_llm, [pdf, txt], None, None)
+    assert kept.profile.claim_year.source_excerpt == "claiming for 2026"
+
+    dropped = service.extract(fake_llm, [pdf], "Acme GmbH", None)
+    assert dropped.profile.claim_year.source_excerpt is None
+
+
+def test_estimates_have_no_source_excerpt(fake_llm):
+    res = service.estimate(fake_llm, make_profile(project_description="x"))
+    assert all(res.profile.field(k).source_excerpt is None for k in res.filled_fields)
+
+
+def test_sme_and_overhead_check_notes(fake_llm, full_profile):
+    texts = " ".join(n.text for n in service.generate_draft(fake_llm, full_profile, "en").notes)
+    assert "balance sheet" in texts
+    assert "20% overhead" in texts

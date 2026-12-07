@@ -33,33 +33,35 @@ SAMPLE_PROJECT = (
 ROUTINE_KEYWORDS = ("website", "redesign", "webseite", "relaunch")
 
 SAMPLE_EXTRACTION = LLMExtraction(
-    company_name=ExtractedStr(value="Beispiel Robotik GmbH", estimate_note=None),
-    registered_in_germany=ExtractedBool(value=True, estimate_note="Inferred from the legal form 'GmbH'."),
-    company_activity=ExtractedStr(value="Develops machine-vision systems for industrial robot automation.", estimate_note=None),
-    employees=ExtractedInt(value=48, estimate_note=None),
-    annual_revenue_eur=ExtractedFloat(value=7_500_000, estimate_note="Converted from '€7.5M'."),
-    project_description=ExtractedStr(value=SAMPLE_PROJECT, estimate_note=None),
-    project_headcount=ExtractedInt(value=6, estimate_note=None),
-    project_time_share_pct=ExtractedFloat(value=None, estimate_note=None),
-    personnel_costs_eur=ExtractedFloat(value=540_000, estimate_note=None),
-    contractor_costs_eur=ExtractedFloat(value=None, estimate_note=None),
-    depreciation_eur=ExtractedFloat(value=None, estimate_note=None),
+    company_name=ExtractedStr(source_excerpt=None, value="Beispiel Robotik GmbH", estimate_note=None),
+    registered_in_germany=ExtractedBool(source_excerpt=None, value=True, estimate_note="Inferred from the legal form 'GmbH'."),
+    company_activity=ExtractedStr(source_excerpt=None, value="Develops machine-vision systems for industrial robot automation.", estimate_note=None),
+    employees=ExtractedInt(source_excerpt=None, value=48, estimate_note=None),
+    annual_revenue_eur=ExtractedFloat(source_excerpt=None, value=7_500_000, estimate_note="Converted from '€7.5M'."),
+    project_description=ExtractedStr(source_excerpt=None, value=SAMPLE_PROJECT, estimate_note=None),
+    project_headcount=ExtractedInt(source_excerpt=None, value=6, estimate_note=None),
+    project_time_share_pct=ExtractedFloat(source_excerpt=None, value=None, estimate_note=None),
+    personnel_costs_eur=ExtractedFloat(source_excerpt=None, value=540_000, estimate_note=None),
+    contractor_costs_eur=ExtractedFloat(source_excerpt=None, value=None, estimate_note=None),
+    depreciation_eur=ExtractedFloat(source_excerpt=None, value=None, estimate_note=None),
+    claim_year=ExtractedInt(source_excerpt="claiming for 2026", value=2026, estimate_note=None),
 )
 
 _ESTIMATES: dict[str, object] = {
-    "company_name": ExtractedStr(value=None, estimate_note=None),
-    "registered_in_germany": ExtractedBool(value=None, estimate_note=None),
-    "company_activity": ExtractedStr(value=None, estimate_note=None),
-    "employees": ExtractedInt(value=40, estimate_note="Fake estimate: typical size for a company of this kind."),
-    "annual_revenue_eur": ExtractedFloat(value=5_000_000, estimate_note="Fake estimate: ~EUR 125k revenue per employee."),
-    "project_description": ExtractedStr(value=None, estimate_note=None),
-    "project_headcount": ExtractedInt(value=4, estimate_note="Fake estimate: small project team."),
-    "project_time_share_pct": ExtractedFloat(value=60, estimate_note="Fake estimate: majority of working time."),
+    "company_name": ExtractedStr(source_excerpt=None, value=None, estimate_note=None),
+    "registered_in_germany": ExtractedBool(source_excerpt=None, value=None, estimate_note=None),
+    "company_activity": ExtractedStr(source_excerpt=None, value=None, estimate_note=None),
+    "employees": ExtractedInt(source_excerpt=None, value=40, estimate_note="Fake estimate: typical size for a company of this kind."),
+    "annual_revenue_eur": ExtractedFloat(source_excerpt=None, value=5_000_000, estimate_note="Fake estimate: ~EUR 125k revenue per employee."),
+    "project_description": ExtractedStr(source_excerpt=None, value=None, estimate_note=None),
+    "project_headcount": ExtractedInt(source_excerpt=None, value=4, estimate_note="Fake estimate: small project team."),
+    "project_time_share_pct": ExtractedFloat(source_excerpt=None, value=60, estimate_note="Fake estimate: majority of working time."),
     "personnel_costs_eur": ExtractedFloat(
-        value=4 * 0.6 * 85_000, estimate_note="Fake estimate: headcount x time share x EUR 85k loaded salary."
+        source_excerpt=None, value=4 * 0.6 * 85_000, estimate_note="Fake estimate: headcount x time share x EUR 85k loaded salary."
     ),
-    "contractor_costs_eur": ExtractedFloat(value=50_000, estimate_note="Fake estimate: modest external services."),
-    "depreciation_eur": ExtractedFloat(value=20_000, estimate_note="Fake estimate: lab equipment depreciation."),
+    "contractor_costs_eur": ExtractedFloat(source_excerpt=None, value=50_000, estimate_note="Fake estimate: modest external services."),
+    "depreciation_eur": ExtractedFloat(source_excerpt=None, value=20_000, estimate_note="Fake estimate: lab equipment depreciation."),
+    "claim_year": ExtractedInt(source_excerpt=None, value=None, estimate_note=None),
 }
 
 

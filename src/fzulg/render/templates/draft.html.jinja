@@ -156,6 +156,7 @@
   .src-estimated { color: var(--needs_review); } .src-missing { color: var(--weak); }
   tr.row-missing .c-val { color: var(--weak); }
   .est-note { margin-top: 2pt; font-size: 7.75pt; color: var(--ink-3); font-style: italic; }
+  .excerpt { margin-top: 2pt; font-size: 7.75pt; color: var(--ink-2); }
 
   /* ---------- Screen-only footer (the PDF gets a running footer instead) ---------- */
   .screen-footer { font-family: var(--sans); font-size: 8pt; color: var(--ink-3); margin-top: 28pt;
@@ -266,7 +267,8 @@
       <tr class="row-{{ f.source }}">
         <td class="c-field">{{ f.label }}</td>
         <td class="c-val">{% if f.blocks %}{{ blocks(f.blocks) }}{% else %}{{ f.value }}{% endif %}
-          {%- if f.note %}<div class="est-note">{{ L.estimate_note }}: {{ f.note }}</div>{% endif %}</td>
+          {%- if f.excerpt %}<div class="excerpt">{{ L.source_quote }}: “{{ f.excerpt }}”</div>{% endif %}
+          {%- if f.note %}<div class="est-note">{{ f.note_label }}: {{ f.note }}</div>{% endif %}</td>
         <td class="c-src"><span class="src src-{{ f.source }}">{{ f.source_label }}</span></td>
       </tr>
     {%- endfor %}

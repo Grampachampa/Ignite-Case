@@ -40,3 +40,8 @@ export function relativeTime(iso: string) {
   if (h < 24) return `${h} h ago`
   return formatDate(iso, 'en', true)
 }
+
+/** Display the verified excerpt in quotation marks, folding line wraps for the preview. */
+export function quoteExcerpt(excerpt: string) {
+  return `“${excerpt.replace(/\s+/g, ' ').trim()}”`
+}

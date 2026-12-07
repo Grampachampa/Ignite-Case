@@ -2,7 +2,7 @@
 
 export type Source = 'user' | 'extracted' | 'estimated'
 export type Language = 'en' | 'de'
-export type ClaimYear = 'current' | 'past'
+export type ClaimYearStatus = 'ok' | 'past' | 'future' | 'out_of_window' | 'missing'
 export type Confidence = 'strong' | 'needs_review' | 'weak'
 export type TriState = 'yes' | 'no' | 'unsure'
 export type EligibilityVerdict = 'eligible' | 'not_eligible' | 'unsure'
@@ -17,6 +17,8 @@ export interface FieldValue {
   value: FieldPrimitive
   source: Source | null
   estimate_note: string | null
+  /** Verbatim quote from the uploaded document / pasted text that states the value (extracted values only). */
+  source_excerpt: string | null
 }
 
 export const FIELD_KEYS = [
@@ -31,6 +33,7 @@ export const FIELD_KEYS = [
   'personnel_costs_eur',
   'contractor_costs_eur',
   'depreciation_eur',
+  'claim_year',
 ] as const
 
 export type FieldKey = (typeof FIELD_KEYS)[number]
@@ -44,9 +47,7 @@ export const COST_FIELDS: readonly FieldKey[] = [
 /** Fields the calculation uses: unconfirmed AI estimates here are excluded from the headline figures. */
 export const CALC_FIELDS: readonly FieldKey[] = [...COST_FIELDS, 'employees', 'annual_revenue_eur']
 
-export type CompanyProfile = Record<FieldKey, FieldValue> & {
-  claim_year: ClaimYear
-}
+export type CompanyProfile = Record<FieldKey, FieldValue>
 
 /** Outcome if all unconfirmed AI estimates turn out to be right. Never part of the claim figures. */
 export interface CostScenario {
@@ -82,6 +83,12 @@ export interface CostCalculation {
   warnings: string[]
   confidence: Confidence
   confidence_reason: string
+  /** out_of_window years cannot be claimed (drafting is blocked); past/future are allowed with a note. */
+  claim_year_status: ClaimYearStatus
+  claim_year_message: string | null
+  /** Claimable window (inclusive). */
+  claim_year_min: number
+  claim_year_max: number
 }
 
 export interface LLMSection {

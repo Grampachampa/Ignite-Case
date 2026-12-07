@@ -24,6 +24,7 @@ technically uncertain, what is new. Keep all concrete technical facts from the s
 - contractor_costs_eur: annual costs for R&D contractors / commissioned research in EUR (full amount, \
 before any eligibility percentage).
 - depreciation_eur: annual depreciation of equipment used exclusively for the project, in EUR.
+- claim_year: the tax year the R&D tax credit is claimed for (e.g. 2026). Only if stated or unambiguous (e.g. "costs for 2026" when the claim is clearly for those costs).
 """
 
 EXTRACT_SYSTEM = f"""\
@@ -34,6 +35,7 @@ You extract structured company and R&D project data from source material for a G
 Rules:
 - Use only facts from the provided sources. Do not invent anything.
 - If a value is stated in the source, return it with estimate_note = null.
+- source_excerpt: for every non-null value, copy the shortest passage from the source that states it, character for character (no paraphrasing, no ellipses, max ~200 characters). It is shown to the consultant as evidence and checked against the source. null when value is null.
 - If you convert units or currency (e.g. "€2.5M" -> 2500000, "$3M" -> EUR), or derive a value by simple \
 arithmetic from stated facts, return the value and explain the conversion in estimate_note.
 - If a value is not in the source, return value = null. Do not guess in this task.
@@ -59,7 +61,8 @@ Rules:
 - For a missing field you can reasonably estimate, return the value and an estimate_note that states \
 clearly what was estimated and how (assumptions, figures used). Every estimate MUST have an estimate_note.
 - If there is no reasonable basis for an estimate, return value = null.
-- NEVER invent a project_description, company_name or company_activity. Return null for those if missing.
+- NEVER invent a project_description, company_name, company_activity or claim_year. Return null for those if missing.
+- source_excerpt is always null in this task (estimates have no source passage).
 - registered_in_germany may only be estimated from strong evidence (e.g. a German legal form such as GmbH).
 - Monetary values are plain numbers in EUR.
 - Write every estimate_note in English (it is shown in the English-language app), even if field values are German.
@@ -169,7 +172,8 @@ def draft_user_text(
     labels = {k: FIELD_SPECS[k][1] for k in FIELD_KEYS}
     missing = [labels[k] for k in profile.missing_fields()]
     estimated = [labels[k] for k in profile.estimated_fields()]
-    claim = "the current year" if profile.claim_year == "current" else "one of the previous four years"
+    year = profile.value("claim_year")
+    claim = f"the tax year {year}" if year is not None else "a tax year that is not specified yet"
     calc_summary = {
         "eligible_costs_eur": round(calculation.eligible_costs, 2),
         "sme_status": calculation.sme_status,

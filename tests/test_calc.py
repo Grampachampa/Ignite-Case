@@ -119,3 +119,45 @@ def test_eligibility_combination(registered, rd, verdict):
     e = combine_eligibility(registered, rd, "reason")
     assert e.verdict == verdict
     assert e.reasoning.endswith("reason")
+
+
+def test_sample_enquiry_figures():
+    """Musterfeld Sensorik GmbH (challenge sample): 85 staff, ~EUR 14M revenue -> SME."""
+    c = calculate(
+        make_profile(
+            employees=85,
+            annual_revenue_eur=14_000_000.0,
+            personnel_costs_eur=280_000.0,
+            contractor_costs_eur=50_000.0,
+            depreciation_eur=20_000.0,
+        )
+    )
+    assert c.contractor_eligible == pytest.approx(35_000)
+    assert c.eligible_costs == pytest.approx(335_000)
+    assert c.sme_status == "sme" and c.rate == 0.35
+    assert c.tax_credit == pytest.approx(117_250)
+
+
+@pytest.mark.parametrize(
+    ("year", "status"),
+    [(None, "missing"), (2019, "out_of_window"), (2021, "out_of_window"), (2022, "past"), (2026, "ok"), (2027, "future")],
+)
+def test_claim_year_window(year, status):
+    from datetime import date
+
+    from fzulg.calc import check_claim_year, claim_year_window
+
+    today = date(2026, 12, 7)
+    assert claim_year_window(today) == (2022, 2026)
+    got, message = check_claim_year(year, today)
+    assert got == status
+    assert (message is None) == (status == "ok")
+
+
+def test_claim_year_reported_in_calculation():
+    from datetime import date
+
+    c = calculate(make_profile(claim_year=2018), today=date(2026, 12, 7))
+    assert c.claim_year_status == "out_of_window"
+    assert (c.claim_year_min, c.claim_year_max) == (2022, 2026)
+    assert any("2018" in w for w in c.warnings)

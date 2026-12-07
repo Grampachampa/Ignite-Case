@@ -499,10 +499,14 @@ def _appendix(doc: DocxDocument, ctx: dict[str, Any]) -> None:
             _cell_blocks(c[1], f["blocks"], size=9)
         else:
             _cell_text(c[1], f["value"], size=9, color=SOURCE_COLOR.get("missing") if f["source"] == "missing" else None)
+        if f["excerpt"]:
+            par = _cell_par(c[1], first=False)
+            par.paragraph_format.space_before = Pt(2)
+            _run(par, f"{L['source_quote']}: “{f['excerpt']}”", size=7.5, color=INK2, font=SANS)
         if f["note"]:
             par = _cell_par(c[1], first=False)
             par.paragraph_format.space_before = Pt(2)
-            _run(par, f"{L['estimate_note']}: {f['note']}", italic=True, size=7.5, color=INK3, font=SANS)
+            _run(par, f"{f['note_label']}: {f['note']}", italic=True, size=7.5, color=INK3, font=SANS)
         _cell_text(c[2], f["source_label"], bold=True, size=7.5, color=SOURCE_COLOR.get(f["source"], INK3))
     _set_widths(table, widths)
 

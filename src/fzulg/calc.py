@@ -12,12 +12,14 @@ Nothing in here touches the LLM. Rules (simplified, as specified for this tool):
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
 
 from .models import (
     COST_FIELDS,
     FIELD_SPECS,
     CompanyProfile,
     CostCalculation,
+    ClaimYearStatus,
     CostScenario,
     Eligibility,
     EligibilityVerdict,
@@ -35,6 +37,40 @@ SME_MAX_EMPLOYEES_EXCLUSIVE = 250
 SME_MAX_REVENUE = 50_000_000.0
 
 SME_FIELDS = ("employees", "annual_revenue_eur")
+
+FZULG_FIRST_YEAR = 2020  # the FZulG applies to R&D costs incurred from 1 January 2020
+RETROACTIVE_YEARS = 4  # a claim can go back up to four years
+
+
+def claim_year_window(today: date | None = None) -> tuple[int, int]:
+    """Oldest and newest year that can currently be claimed."""
+    current = (today or date.today()).year
+    return max(FZULG_FIRST_YEAR, current - RETROACTIVE_YEARS), current
+
+
+def check_claim_year(year: int | None, today: date | None = None) -> tuple[ClaimYearStatus, str | None]:
+    """Classify the claim year. ``out_of_window`` years cannot be claimed and block drafting."""
+    lo, hi = claim_year_window(today)
+    if year is None:
+        return "missing", "No claim year given; the window for a claim is currently " + f"{lo}-{hi}."
+    if year < FZULG_FIRST_YEAR:
+        return "out_of_window", f"{year} cannot be claimed: the FZulG only covers R&D costs from {FZULG_FIRST_YEAR}."
+    if year < lo:
+        return "out_of_window", (
+            f"{year} is more than {RETROACTIVE_YEARS} years back and can no longer be claimed "
+            f"(claimable years: {lo}-{hi})."
+        )
+    if year > hi:
+        return "future", (
+            f"{year} is a future year. The BSFZ can certify the project in advance, but the credit can "
+            "only be claimed with the tax return after that year has ended."
+        )
+    if year < hi:
+        return "past", (
+            f"Retroactive claim for {year}. This draft applies the current rules (70% contractor share, "
+            "EUR 12M cap, 25%/35% rates); verify the figures that applied in that year."
+        )
+    return "ok", None
 
 
 def _num(profile: CompanyProfile, key: str, *, include_estimates: bool) -> float | None:
@@ -104,7 +140,7 @@ def _labels(keys: list[str]) -> str:
     return ", ".join(FIELD_SPECS[k][1] for k in keys)
 
 
-def calculate(profile: CompanyProfile) -> CostCalculation:
+def calculate(profile: CompanyProfile, today: date | None = None) -> CostCalculation:
     """Headline figures from confirmed values only; unconfirmed AI estimates feed ``scenario``."""
     f = _figures(profile, include_estimates=False)
 
@@ -144,6 +180,12 @@ def calculate(profile: CompanyProfile) -> CostCalculation:
     if f.eligible == 0:
         warnings.append("Eligible costs are zero — no tax credit can be computed.")
 
+    year = profile.value("claim_year")
+    year_status, year_message = check_claim_year(int(year) if year is not None else None, today)
+    year_lo, year_hi = claim_year_window(today)
+    if year_status == "out_of_window":
+        warnings.append(year_message)
+
     if missing_costs:
         confidence, reason = "weak", "One or more cost components are missing and were counted as 0."
     elif any(k in COST_FIELDS for k in estimated):
@@ -173,6 +215,10 @@ def calculate(profile: CompanyProfile) -> CostCalculation:
         warnings=warnings,
         confidence=confidence,
         confidence_reason=reason,
+        claim_year_status=year_status,
+        claim_year_message=year_message,
+        claim_year_min=year_lo,
+        claim_year_max=year_hi,
     )
 
 

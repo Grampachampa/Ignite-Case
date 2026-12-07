@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import io
 import math
 
-from .calc import calculate, combine_eligibility
+from pypdf import PdfReader
+
+from .calc import calculate, check_claim_year, combine_eligibility
 from .llm import LLMClient, SourceDocument
 from .models import (
     AssessmentMemo,
@@ -23,7 +26,8 @@ from .models import (
 )
 
 # Fields the LLM may never estimate (only extract from a source).
-NEVER_ESTIMATE = frozenset({"company_name", "company_activity", "project_description"})
+# claim_year is the consultant's decision, not something to guess.
+NEVER_ESTIMATE = frozenset({"company_name", "company_activity", "project_description", "claim_year"})
 
 
 class DraftBlockedError(ValueError):
@@ -62,6 +66,8 @@ def _coerce(key: str, value: object) -> object | None:
             return None
         if key == "project_time_share_pct" and num > 100:
             return None
+        if key == "claim_year" and (not num.is_integer() or not 1000 <= num <= 9999):
+            return None
         return int(round(num)) if typ is int else num
     except (TypeError, ValueError):
         return None
@@ -94,7 +100,8 @@ def merge_extraction(
         if estimating and note is None:
             note = "Estimated by AI (no explanation was given)."
         source = Source.estimated if estimating else Source.extracted
-        setattr(result, key, FieldValue(value=value, source=source, estimate_note=note))
+        excerpt = None if estimating else ((item.source_excerpt or "").strip() or None)
+        setattr(result, key, FieldValue(value=value, source=source, estimate_note=note, source_excerpt=excerpt))
         filled.append(key)
     return ExtractResponse(profile=result, filled_fields=filled)
 
@@ -106,7 +113,39 @@ def extract(
     known: CompanyProfile | None,
 ) -> ExtractResponse:
     extraction = llm.extract(documents, text, known)
-    return merge_extraction(known, extraction, estimating=False)
+    result = merge_extraction(known, extraction, estimating=False)
+    _drop_unverified_excerpts(result, documents, text)
+    return result
+
+
+def _normalise(text: str) -> str:
+    """Ignore line wrapping and other whitespace differences in extracted text."""
+    return " ".join(text.split())
+
+
+def _source_texts(documents: list[SourceDocument], text: str | None) -> list[str]:
+    """Return readable source texts individually so an excerpt cannot span documents."""
+    parts = [text or ""]
+    for doc in documents:
+        if doc.media_type == "application/pdf":
+            try:
+                reader = PdfReader(io.BytesIO(doc.data))
+                pdf_text = "\n".join(page.extract_text() or "" for page in reader.pages)
+            except Exception:  # noqa: BLE001 - any parsing problem means we cannot verify
+                pdf_text = ""
+            parts.append(pdf_text)
+        else:
+            parts.append(doc.data.decode("utf-8", errors="replace"))
+    return [_normalise(part) for part in parts if part.strip()]
+
+
+def _drop_unverified_excerpts(result: ExtractResponse, documents: list[SourceDocument], text: str | None) -> None:
+    """Keep an excerpt only when it occurs in a readable source."""
+    sources = _source_texts(documents, text)
+    for key in result.filled_fields:
+        f = result.profile.field(key)
+        if f.source_excerpt and not any(_normalise(f.source_excerpt) in source for source in sources):
+            f.source_excerpt = None
 
 
 def estimate(llm: LLMClient, profile: CompanyProfile) -> ExtractResponse:
@@ -146,14 +185,24 @@ def system_notes(profile: CompanyProfile, calculation: CostCalculation | None) -
     for w in calculation.warnings:
         notes.append(Note(origin="system", severity="warning", text=w))
 
-    if profile.claim_year == "past":
+    if calculation.claim_year_message and calculation.claim_year_status != "out_of_window":
+        notes.append(Note(origin="system", severity="warning" if calculation.claim_year_status == "missing" else "info",
+                          text=calculation.claim_year_message))
+    if calculation.sme_status == "sme":
         notes.append(
             Note(
                 origin="system",
-                text="Claim is for one of the previous four years. This draft applies the current rules "
-                "(70% contractor share, EUR 12M cap, 25%/35% rates); verify the rules that applied in that year.",
+                text="SME status is based on headcount and revenue only. The full EU SME test also looks at the "
+                "balance sheet total and at partner/linked enterprises — verify before applying the 35% rate.",
             )
         )
+    notes.append(
+        Note(
+            origin="system",
+            text="Projects started in 2026 or later may qualify for an additional 20% overhead allowance on "
+            "personnel costs, which is not included here — check the project start date.",
+        )
+    )
     if profile.value("depreciation_eur"):
         notes.append(
             Note(
@@ -176,6 +225,10 @@ def generate_draft(llm: LLMClient, profile: CompanyProfile, language: Language) 
             "A project description is required before a draft can be generated. "
             "The AI will not invent one — please provide it or upload a document that describes the project."
         )
+    year = profile.value("claim_year")
+    year_status, year_message = check_claim_year(int(year) if year is not None else None)
+    if year_status == "out_of_window":
+        raise DraftBlockedError(year_message)
     assessment = llm.assess(profile, language)
     reg = profile.value("registered_in_germany")
     eligibility = combine_eligibility(

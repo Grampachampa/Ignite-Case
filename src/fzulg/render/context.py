@@ -27,7 +27,7 @@ from typing import Any
 
 from fzulg.models import FIELD_SPECS, COST_FIELDS, CostCalculation, Draft, ExportMode, FieldValue, Source
 
-from .formatting import MISSING, fmt_date, fmt_eur, fmt_number, fmt_pct, fmt_rate, parse_date, text_blocks
+from .formatting import MISSING, fmt_date, fmt_eur, fmt_number, fmt_pct, fmt_rate, text_blocks
 from .labels import field_label, labels
 
 LEVELS = ("strong", "needs_review", "weak")
@@ -83,6 +83,8 @@ def format_field_value(key: str, fv: FieldValue, lang: str) -> str:
         num = _to_number(value)
         if num is None:
             return str(value)
+        if key == "claim_year":
+            return str(int(num))
         if key.endswith("_eur"):
             return fmt_eur(num, lang)
         if key.endswith("_pct"):
@@ -207,6 +209,9 @@ def _inputs(draft: Draft, lang: str, L: dict[str, str]) -> list[dict[str, Any]]:
                 "source": src,
                 "source_label": L.get(f"src_{src}", src),
                 "note": (fv.estimate_note or "").strip(),
+                # conversion notes on extracted values are not estimates
+                "note_label": L["estimate_note"] if src == "estimated" else L["conversion_note"],
+                "excerpt": (fv.source_excerpt or "").strip() if src == "extracted" else "",
             }
         )
     return rows
@@ -251,12 +256,8 @@ def _eligibility(draft: Draft, L: dict[str, str]) -> dict[str, Any]:
 
 
 def _claim_year(draft: Draft, L: dict[str, str]) -> str:
-    d = parse_date(draft.created_at)
-    if draft.profile.claim_year == "past":
-        if d is None:
-            return L["claim_year_past"]
-        return L["claim_year_past_range"].format(start=d.year - 4, end=d.year - 1)
-    return L["claim_year_current"].format(year=d.year) if d else L["claim_year_current_plain"]
+    year = draft.profile.value("claim_year")
+    return L["claim_year"].format(year=int(year)) if year is not None else L["claim_year_missing"]
 
 
 def build_context(draft: Draft, mode: ExportMode = "review") -> dict[str, Any]:

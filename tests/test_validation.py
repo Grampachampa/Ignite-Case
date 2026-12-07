@@ -55,3 +55,22 @@ def test_extract_validates_profile_form_field(client):
 
     r = client.post("/api/extract", data={"text": "x", "profile": json.dumps(_profile("employees", -1))})
     assert r.status_code == 422
+
+
+@pytest.mark.parametrize("year", [26, 10000, 2025.5, "unknown"])
+def test_claim_year_must_be_a_year(year):
+    with pytest.raises(ValidationError):
+        CompanyProfile.model_validate(_profile("claim_year", year))
+
+
+def test_legacy_claim_year_strings_are_upgraded():
+    from datetime import date
+
+    assert CompanyProfile.model_validate({"claim_year": "current"}).claim_year.value == date.today().year
+    assert CompanyProfile.model_validate({"claim_year": "past"}).claim_year.missing
+
+
+def test_api_blocks_draft_for_unclaimable_year(client):
+    r = client.post("/api/draft", json={"profile": {**_profile("project_description", "Some project"), **_profile("claim_year", 2015)}})
+    assert r.status_code == 422
+    assert "2015" in r.json()["detail"]

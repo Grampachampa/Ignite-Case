@@ -9,12 +9,16 @@ import { CALC_FIELDS, COST_FIELDS, FIELD_KEYS } from '../types'
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const uid = () => Math.random().toString(16).slice(2) + Date.now().toString(16)
 
-const EXTRACTED: Partial<Record<FieldKey, { value: string | number | boolean; note?: string }>> = {
-  company_name: { value: 'Muster Robotics GmbH' },
-  registered_in_germany: { value: true },
+const EXTRACTED: Partial<Record<FieldKey, { value: string | number | boolean; note?: string; excerpt?: string }>> = {
+  company_name: { value: 'Muster Robotics GmbH', excerpt: 'Muster Robotics GmbH, Am Sandtorkai 12, 20457 Hamburg' },
+  registered_in_germany: { value: true, excerpt: 'registered with the commercial register of the Hamburg local court (HRB 123456)' },
   company_activity: { value: 'Develops machine-vision systems for autonomous warehouse robots.' },
-  employees: { value: 84 },
-  annual_revenue_eur: { value: 12_400_000, note: 'Converted from "EUR 12.4 million" in the document.' },
+  employees: { value: 84, excerpt: 'The company currently employs 84 people' },
+  annual_revenue_eur: {
+    value: 12_400_000,
+    note: 'Converted from "EUR 12.4 million" in the document.',
+    excerpt: 'revenue of EUR 12.4 million in the last financial year',
+  },
   project_description: {
     value:
       'Development of a self-calibrating stereo vision module that keeps depth estimation accurate under ' +
@@ -22,7 +26,8 @@ const EXTRACTED: Partial<Record<FieldKey, { value: string | number | boolean; no
       'unclear whether online calibration from natural scene features can reach sub-millimetre accuracy on embedded hardware.',
   },
   project_headcount: { value: 6 },
-  personnel_costs_eur: { value: 480_000 },
+  personnel_costs_eur: { value: 480_000, excerpt: 'Personnel costs of the vision team for the project: EUR 480,000' },
+  claim_year: { value: new Date().getFullYear(), excerpt: `we intend to claim the research allowance for the ${new Date().getFullYear()} financial year` },
 }
 
 const ESTIMATES: Partial<Record<FieldKey, { value: number; note: string }>> = {
@@ -37,7 +42,8 @@ function fill(profile: CompanyProfile, source: 'extracted' | 'estimated', data: 
   for (const k of FIELD_KEYS) {
     const d = data[k]
     if (d && isMissing(p[k])) {
-      p[k] = { value: d.value, source, estimate_note: d.note ?? null }
+      const excerpt = source === 'extracted' && 'excerpt' in d ? (d.excerpt ?? null) : null
+      p[k] = { value: d.value, source, estimate_note: d.note ?? null, source_excerpt: excerpt }
       filled.push(k)
     }
   }
@@ -45,6 +51,39 @@ function fill(profile: CompanyProfile, source: 'extracted' | 'estimated', data: 
 }
 
 type SmeStatus = CostCalculation['sme_status']
+
+const FZULG_FIRST_YEAR = 2020
+const RETROACTIVE_YEARS = 4
+
+/** Mirrors calc.check_claim_year. */
+function checkClaimYear(p: CompanyProfile) {
+  const current = new Date().getFullYear()
+  const lo = Math.max(FZULG_FIRST_YEAR, current - RETROACTIVE_YEARS)
+  const hi = current
+  const v = p.claim_year?.value
+  const year = typeof v === 'number' ? v : null
+  let status: CostCalculation['claim_year_status'] = 'ok'
+  let message: string | null = null
+  if (year === null) [status, message] = ['missing', `No claim year given; the window for a claim is currently ${lo}-${hi}.`]
+  else if (year < FZULG_FIRST_YEAR)
+    [status, message] = ['out_of_window', `${year} cannot be claimed: the FZulG only covers R&D costs from ${FZULG_FIRST_YEAR}.`]
+  else if (year < lo)
+    [status, message] = [
+      'out_of_window',
+      `${year} is more than ${RETROACTIVE_YEARS} years back and can no longer be claimed (claimable years: ${lo}-${hi}).`,
+    ]
+  else if (year > hi)
+    [status, message] = [
+      'future',
+      `${year} is a future year. The BSFZ can certify the project in advance, but the credit can only be claimed with the tax return after that year has ended.`,
+    ]
+  else if (year < hi)
+    [status, message] = [
+      'past',
+      `Retroactive claim for ${year}. This draft applies the current rules (70% contractor share, EUR 12M cap, 25%/35% rates); verify the figures that applied in that year.`,
+    ]
+  return { claim_year_status: status, claim_year_message: message, claim_year_min: lo, claim_year_max: hi }
+}
 
 function core(p: CompanyProfile, includeEstimates: boolean) {
   const num = (k: FieldKey) => (!includeEstimates && p[k]?.source === 'estimated' ? null : numValue(p, k))
@@ -74,6 +113,8 @@ export function mockCalc(p: CompanyProfile): CostCalculation {
   const warnings: string[] = []
   if (c.before > c.cap) warnings.push('Eligible costs exceed the annual cap of EUR 12,000,000; the cap was applied.')
   if (c.sme === 'unknown') warnings.push('SME status could not be determined; both the 25% and 35% outcomes are shown.')
+  const year = checkClaimYear(p)
+  if (year.claim_year_status === 'out_of_window' && year.claim_year_message) warnings.push(year.claim_year_message)
   let scenario: CostCalculation['scenario'] = null
   if (estimated.length) {
     const s = core(p, true)
@@ -114,6 +155,7 @@ export function mockCalc(p: CompanyProfile): CostCalculation {
         : c.sme === 'unknown'
           ? 'Calculation is complete, but SME status is undetermined.'
           : 'All inputs were provided or extracted from source documents.',
+    ...year,
   }
 }
 
@@ -131,7 +173,9 @@ function validate(p: CompanyProfile) {
     } else if (typeof v !== 'number' || !Number.isFinite(v)) errors.push(`${label} must be a number`)
     else if (v < 0) errors.push(`${label} must not be negative`)
     else if (k === 'project_time_share_pct' && v > 100) errors.push(`${label} must be between 0 and 100`)
-    else if ((k === 'employees' || k === 'project_headcount') && !Number.isInteger(v)) errors.push(`${label} must be a whole number`)
+    else if (k === 'claim_year' && (v < 1000 || v > 9999)) errors.push(`${label} must be a year such as ${new Date().getFullYear()}`)
+    else if ((k === 'employees' || k === 'project_headcount' || k === 'claim_year') && !Number.isInteger(v))
+      errors.push(`${label} must be a whole number`)
   }
   if (errors.length) {
     const detail = [{ type: 'value_error', loc: ['body', 'profile'], msg: `Value error, ${errors.join('; ')}` }]
@@ -166,6 +210,11 @@ export const mockApi: Api = {
     validate(profile)
     if (isMissing(profile.project_description)) throw new ApiError('A project description is required.', 422)
     const calc = mockCalc(profile)
+    if (calc.claim_year_status === 'out_of_window') throw new ApiError(calc.claim_year_message ?? 'Claim year cannot be claimed.', 422)
+    const yearNote: Note | null =
+      calc.claim_year_message && calc.claim_year_status !== 'ok'
+        ? { origin: 'system', severity: calc.claim_year_status === 'missing' ? 'warning' : 'info', text: calc.claim_year_message }
+        : null
     const reg = profile.registered_in_germany.value
     const registered = reg === true ? 'yes' : reg === false ? 'no' : 'unsure'
     const desc = String(profile.project_description.value)
@@ -194,8 +243,7 @@ export const mockApi: Api = {
     if (verdict === 'not_eligible') {
       notes.push({ origin: 'llm', severity: 'warning', text: 'Discuss with the client whether any part of the work had an uncertain technical outcome.' })
       notes.push({ origin: 'llm', severity: 'info', text: 'Ask for internal documentation of experiments, prototypes or failed approaches.' })
-      if (profile.claim_year === 'past')
-        notes.push({ origin: 'system', severity: 'info', text: 'Claim relates to a previous year; current rules were assumed.' })
+      if (yearNote) notes.push(yearNote)
       return {
         ...base,
         kind: 'assessment',
@@ -230,8 +278,7 @@ export const mockApi: Api = {
     for (const k of FIELD_KEYS)
       if (!isMissing(profile[k]) && profile[k].source === 'estimated')
         notes.push({ origin: 'system', severity: 'info', text: `${FIELD_LABEL(k)} is an unconfirmed AI estimate: ${profile[k].estimate_note ?? ''}` })
-    if (profile.claim_year === 'past')
-      notes.push({ origin: 'system', severity: 'info', text: 'Claim relates to a previous year; current rules were assumed.' })
+    if (yearNote) notes.push(yearNote)
     notes.push({ origin: 'llm', severity: 'warning', text: 'Quantify the target accuracy and the current state of the art to strengthen the uncertainty statement.' })
     notes.push({ origin: 'llm', severity: 'info', text: 'Confirm that the university partner contract is a commissioned R&D contract.' })
     return {

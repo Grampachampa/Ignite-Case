@@ -12,15 +12,23 @@ import { Segmented } from '../components/ui/segmented'
 import { Tooltip } from '../components/ui/tooltip'
 import { ErrorList } from '../components/ErrorList'
 import { api } from '../lib/api'
-import { confirmFields, emptyField, estimatedFields, FIELD_LABEL, FIELD_SPECS, FORM_SECTIONS, isMissing, missingFields, numValue } from '../lib/fields'
+import { confirmFields, emptyField, estimatedFields, FIELD_LABEL, FIELD_SPECS, FORM_SECTIONS, isMissing, missingFields, numValue, userField } from '../lib/fields'
 import { cn } from '../lib/utils'
-import type { CompanyProfile, CostCalculation, ExtractResponse, FieldKey, FieldPrimitive, Language } from '../types'
+import type { ClaimYearStatus, CompanyProfile, CostCalculation, ExtractResponse, FieldKey, FieldPrimitive, Language } from '../types'
 import { CALC_FIELDS, FIELD_KEYS } from '../types'
 
 const WIDE: FieldKey[] = ['company_activity', 'project_description']
 
+const CLAIM_YEAR_TONE: Record<ClaimYearStatus, 'error' | 'warning' | 'info' | null> = {
+  ok: null,
+  out_of_window: 'error',
+  missing: 'warning',
+  past: 'info',
+  future: 'info',
+}
+
 function useLiveCalculation(profile: CompanyProfile) {
-  const [calc, setCalc] = useState<CostCalculation | null>(null)
+  const [result, setResult] = useState<{ calc: CostCalculation; year: FieldPrimitive } | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<unknown>(null)
   const key = JSON.stringify(profile)
@@ -29,10 +37,12 @@ function useLiveCalculation(profile: CompanyProfile) {
     const ctrl = new AbortController()
     const t = window.setTimeout(() => {
       setLoading(true)
+      const inputs = JSON.parse(key) as CompanyProfile
       api
-        .calculate(JSON.parse(key) as CompanyProfile, ctrl.signal)
+        .calculate(inputs, ctrl.signal)
         .then((c) => {
-          setCalc(c)
+          if (ctrl.signal.aborted) return
+          setResult({ calc: c, year: inputs.claim_year.value })
           setError(null)
         })
         .catch((e) => {
@@ -48,7 +58,12 @@ function useLiveCalculation(profile: CompanyProfile) {
     }
   }, [key])
 
-  return { calc, loading, error }
+  return {
+    calc: result?.calc ?? null,
+    yearCheck: result?.year === profile.claim_year.value ? result.calc : null,
+    loading,
+    error,
+  }
 }
 
 export function FormScreen({
@@ -67,7 +82,8 @@ export function FormScreen({
   generating: boolean
 }) {
   const confirm = useConfirm()
-  const { calc, loading: calcLoading, error: calcError } = useLiveCalculation(profile)
+  const { calc, yearCheck, loading: calcLoading, error: calcError } = useLiveCalculation(profile)
+  const [yearError, setYearError] = useState<string | null>(null)
   const [highlight, setHighlight] = useState<Set<string>>(new Set())
   const [fillOpen, setFillOpen] = useState(false)
   const [fillFiles, setFillFiles] = useState<File[]>([])
@@ -83,8 +99,8 @@ export function FormScreen({
   const setField = (k: FieldKey, value: FieldPrimitive) =>
     onProfileChange((p) => ({
       ...p,
-      // Editing by hand => source "user", note cleared. Clearing => value/source null.
-      [k]: value === null ? emptyField() : { value, source: 'user', estimate_note: null },
+      // Editing by hand => source "user", note and source excerpt cleared. Clearing => value/source null.
+      [k]: value === null ? emptyField() : userField(value),
     }))
 
   const confirmEstimate = (k: FieldKey) => onProfileChange((p) => confirmFields(p, [k]))
@@ -116,7 +132,7 @@ export function FormScreen({
     // Apply only the fields the backend reports as filled, onto the *latest* profile.
     onProfileChange((p) => {
       const next = { ...p }
-      for (const k of keys) next[k] = resp.profile[k]
+      for (const k of keys) if (isMissing(p[k])) next[k] = resp.profile[k]
       return next
     })
     setHighlight(new Set(keys))
@@ -156,7 +172,8 @@ export function FormScreen({
         <>
           The AI will estimate the remaining values from what is already known. Every estimate is marked{' '}
           <span className="font-medium text-violet-700">Estimated (AI)</span> with a note explaining how it was derived, and
-          flagged in the draft. Existing values are never overwritten, and the project description is never invented.
+          flagged in the draft. Existing values are never overwritten, and the project description and claim year are never
+          guessed.
         </>
       ),
       confirmLabel: 'Estimate missing',
@@ -182,10 +199,19 @@ export function FormScreen({
       ? `More people on the project (${headcount}) than employees (${employees}) — please check.`
       : null
 
+  const yearStatus = yearCheck?.claim_year_status ?? null
+  const yearTone = yearStatus ? CLAIM_YEAR_TONE[yearStatus] : null
+  const year = numValue(profile, 'claim_year')
+  const claimYears = calc ? Array.from({ length: calc.claim_year_max - calc.claim_year_min + 1 }, (_, i) => calc.claim_year_min + i) : []
+  const yearBlocked = calc && year !== null && year < calc.claim_year_min
+  const blockReason = noDescription
+    ? 'Add an R&D project description first — the AI never invents one.'
+    : yearError ?? (yearBlocked ? (yearCheck?.claim_year_message ?? 'Choose a year in the claim window.') : null)
+
   const generateButton = (
-    <Tooltip content={noDescription ? 'Add an R&D project description first — the AI never invents one.' : null}>
+    <Tooltip content={blockReason}>
       <span className="inline-flex">
-        <Button variant="primary" onClick={onGenerate} disabled={noDescription || !!busy} loading={generating} icon={<Wand2 className="size-4" />}>
+        <Button variant="primary" onClick={onGenerate} disabled={!!blockReason || !!busy} loading={generating} icon={<Wand2 className="size-4" />}>
           Generate draft
         </Button>
       </span>
@@ -307,26 +333,42 @@ export function FormScreen({
               <span className="grid size-5 place-items-center rounded-md bg-zinc-100 text-[11px] font-semibold text-zinc-500">4</span>
               Claim settings
             </h2>
-            <div className="mt-4 grid gap-x-6 gap-y-5 sm:grid-cols-2">
-              <div>
-                <div className="mb-1.5 text-[13px] font-medium text-zinc-800">Claim year</div>
-                <Segmented
-                  ariaLabel="Claim year"
-                  className="w-full"
-                  value={profile.claim_year}
-                  onChange={(v) => onProfileChange((p) => ({ ...p, claim_year: v }))}
-                  options={[
-                    { value: 'current', label: 'Current year' },
-                    { value: 'past', label: 'One of the previous 4 years' },
-                  ]}
-                />
-                {profile.claim_year === 'past' && (
-                  <p className="mt-1.5 text-xs leading-relaxed text-zinc-500">
-                    The current rules are assumed for past years; a note is added to the draft.
-                  </p>
-                )}
-              </div>
-              <div>
+            <p className="mt-1 text-[13px] text-zinc-500">The year the R&amp;D costs relate to, and the language of the draft.</p>
+            <div className="mt-4 grid gap-x-6 gap-y-3 sm:grid-cols-2">
+              <FieldInput
+                spec={FIELD_SPECS.claim_year}
+                field={profile.claim_year}
+                onChange={(v) => setField('claim_year', v)}
+                onValidationError={setYearError}
+                highlight={highlight.has('claim_year')}
+                status={yearTone && yearCheck?.claim_year_message ? { tone: yearTone, text: yearCheck.claim_year_message } : null}
+                addon={
+                  claimYears.length > 0 && (
+                    <div role="group" aria-label="Claimable years" className="flex flex-wrap items-center gap-1">
+                      {claimYears.map((y) => {
+                        const active = profile.claim_year.value === y
+                        return (
+                          <button
+                            key={y}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => setField('claim_year', y)}
+                            className={cn(
+                              'h-7 rounded-md px-2 text-xs font-medium tabular ring-1 ring-inset transition-colors',
+                              active
+                                ? 'bg-brand-600 text-white ring-brand-600'
+                                : 'bg-white text-zinc-600 ring-zinc-200 hover:bg-zinc-50 hover:text-zinc-900 hover:ring-zinc-300',
+                            )}
+                          >
+                            {y}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  )
+                }
+              />
+              <div className="py-1.5">
                 <div className="mb-1.5 flex items-center gap-1.5 text-[13px] font-medium text-zinc-800">
                   <Languages className="size-3.5 text-zinc-400" /> Draft language
                 </div>
@@ -348,11 +390,9 @@ export function FormScreen({
             <div className="min-w-0 flex-1">
               <div className="text-sm font-medium text-zinc-900">Ready to draft?</div>
               <p className="mt-0.5 text-[13px] text-zinc-500">
-                {noDescription
-                  ? 'A project description is required — the AI frames your facts but never invents the project.'
-                  : missing.length
+                {blockReason ?? (missing.length
                     ? `${missing.length} field${missing.length === 1 ? ' is' : 's are'} still missing. You can generate anyway; gaps are flagged in the draft.`
-                    : 'All inputs are complete. The draft takes a few seconds to generate.'}
+                    : 'All inputs are complete. The draft takes a few seconds to generate.')}
               </p>
             </div>
             {generateButton}
