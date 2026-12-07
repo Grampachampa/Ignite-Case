@@ -2,7 +2,13 @@ from __future__ import annotations
 
 import pytest
 
+from fzulg.llm import FakeLLM
 from fzulg.models import CompanyProfile, FieldValue, Source
+
+
+@pytest.fixture
+def fake_llm() -> FakeLLM:
+    return FakeLLM()
 
 
 def make_profile(**values) -> CompanyProfile:
