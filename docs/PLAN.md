@@ -92,7 +92,7 @@ estimates → weak, open SME status → needs_review).
 
 ## Architecture
 
-- **Backend**: FastAPI, Python 3.13 (system interpreter; see README Windows note), managed with `uv`. Package `src/fzulg/`.
+- **Backend**: FastAPI, Python 3.13, managed with `uv`. Package `src/fzulg/`.
   - `models.py` — Pydantic contracts (shared with the frontend via `/api` JSON)
   - `calc.py` — pure calculation + eligibility combination
   - `llm/` — `LLMClient` protocol, `AnthropicLLM` (`claude-haiku-5-5`,

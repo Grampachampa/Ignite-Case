@@ -15,14 +15,14 @@ Requirements: [uv](https://docs.astral.sh/uv/), Node 20+, an Anthropic API key i
 
 ```sh
 uv sync
-uv run python -m playwright install chromium   # for PDF export
+uv run playwright install chromium   # for PDF export
 cd frontend && npm install && npm run build && cd ..
 ```
 
 ## Run
 
 ```sh
-uv run python -m fzulg          # http://127.0.0.1:8000 (serves the built frontend)
+uv run fzulg          # http://127.0.0.1:8000 (serves the built frontend)
 ```
 
 Set `LLM_MODE=fake` to run without API calls (canned demo responses).
@@ -31,7 +31,7 @@ Set `LLM_MODE=fake` to run without API calls (canned demo responses).
 
 ```sh
 # terminal 1 — backend with auto-reload
-LLM_MODE=fake uv run python -m uvicorn fzulg.api:app --reload --port 8000
+LLM_MODE=fake uv run uvicorn fzulg.api:app --reload --port 8000
 # terminal 2 — frontend dev server (proxies /api to :8000)
 cd frontend && npm run dev
 ```
@@ -39,16 +39,12 @@ cd frontend && npm run dev
 ## Tests
 
 ```sh
-uv run python -m pytest            # unit + API tests, LLM replaced by FakeLLM
-uv run python -m pytest -m live    # opt-in: real Anthropic API calls
+uv run pytest            # unit + API tests, LLM replaced by FakeLLM
+uv run pytest -m live    # opt-in: real Anthropic API calls
 ```
 
 The LLM is injected as a FastAPI dependency (`fzulg.api.get_llm`); tests override it with
 `fzulg.llm.FakeLLM`. Outside tests, `LLM_MODE=fake|anthropic` selects the implementation.
-
-> **Windows note:** commands use `python -m ...` rather than the `pytest` / `uvicorn` / `fzulg`
-> launcher executables, and the project uses the system Python (`python-preference = "system"`),
-> because Windows Smart App Control blocks the unsigned launchers that uv generates.
 
 ## Layout
 
