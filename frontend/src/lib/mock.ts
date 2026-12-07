@@ -2,7 +2,7 @@
 // closely enough for visual testing; the real logic lives in the Python backend.
 import type { Api } from './api'
 import { ApiError, validationMessages } from './api'
-import { FIELD_LABEL, isMissing, normalizeProfile, numValue } from './fields'
+import { claimYearWindow, FIELD_LABEL, isMissing, normalizeProfile, numValue } from './fields'
 import type { CompanyProfile, CostCalculation, Draft, FieldKey, Note } from '../types'
 import { CALC_FIELDS, COST_FIELDS, FIELD_KEYS } from '../types'
 
@@ -57,9 +57,7 @@ const RETROACTIVE_YEARS = 4
 
 /** Mirrors calc.check_claim_year. */
 function checkClaimYear(p: CompanyProfile) {
-  const current = new Date().getFullYear()
-  const lo = Math.max(FZULG_FIRST_YEAR, current - RETROACTIVE_YEARS)
-  const hi = current
+  const { min: lo, max: hi } = claimYearWindow()
   const v = p.claim_year?.value
   const year = typeof v === 'number' ? v : null
   let status: CostCalculation['claim_year_status'] = 'ok'

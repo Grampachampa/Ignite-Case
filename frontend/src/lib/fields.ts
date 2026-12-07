@@ -153,6 +153,12 @@ export function numValue(p: CompanyProfile, k: FieldKey): number | null {
   return typeof v === 'number' && Number.isFinite(v) ? v : null
 }
 
+/** Local preview of the exercise window. The API validates claim years when drafting. */
+export function claimYearWindow() {
+  const current = new Date().getFullYear()
+  return { min: Math.max(2020, current - 4), max: current }
+}
+
 export const confidenceRank: Record<Confidence, number> = { weak: 0, needs_review: 1, strong: 2 }
 
 /** Holds an AI estimate the consultant has not confirmed yet. */
