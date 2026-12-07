@@ -36,6 +36,11 @@ comma-separated allowlist) at runtime. Add the deployed hostname to Firebase Aut
 The app validates a verified Firebase identity on every API route and stores enquiries by reviewer ID in the
 browser. Set `FZULG_REQUIRE_AUTH=1` to test the hosted sign-in flow locally.
 
+Pushes to `main` run the test suite and deploy to Cloud Run. The deployment workflow uses
+GitHub OIDC and the repository variables `FZULG_GCP_PROJECT`, `FZULG_WIF_PROVIDER`, and
+`FZULG_GCP_DEPLOYER`. It checks that the new revision rejects anonymous draft requests
+before routing reviewer traffic to it.
+
 ## Tests
 
 ```sh

@@ -1,5 +1,6 @@
 .git
 .env*
+gha-creds-*.json
 **/.env*
 .venv
 **/node_modules
